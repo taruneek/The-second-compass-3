@@ -1,6 +1,7 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
+import { createRateLimitStore } from '../cache.ts';
 
 export const CSRF_HEADER_NAME = 'x-requested-with';
 export const CSRF_HEADER_VALUE = 'SecondCompass';
@@ -29,6 +30,8 @@ export function buildHelmetMiddleware(options?: {
         fontSrc: ["'self'", 'https://fonts.gstatic.com'],
         imgSrc: ["'self'", 'data:', 'blob:'],
         connectSrc: isDev ? ["'self'", 'ws:', 'wss:'] : ["'self'"],
+        manifestSrc: ["'self'"],
+        workerSrc: ["'self'"],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
         frameAncestors: [
@@ -41,6 +44,39 @@ export function buildHelmetMiddleware(options?: {
     crossOriginEmbedderPolicy: false,
     frameguard: false,
   });
+}
+
+function isExplicitlyAllowedOrigin(parsed: URL): boolean {
+  const rawAllowed = process.env.ALLOWED_ORIGINS || '';
+  if (!rawAllowed.trim()) {
+    return false;
+  }
+  const normalizedOrigin = parsed.origin.toLowerCase();
+  const normalizedHost = parsed.host.toLowerCase();
+  const normalizedHostname = parsed.hostname.toLowerCase();
+
+  const entries = rawAllowed
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+
+  for (const entry of entries) {
+    if (entry.includes('://')) {
+      try {
+        if (new URL(entry).origin.toLowerCase() === normalizedOrigin) {
+          return true;
+        }
+      } catch {
+        // Ignore malformed entry
+      }
+    } else {
+      const lower = entry.toLowerCase();
+      if (lower === normalizedHost || lower === normalizedHostname) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function isTrustedHostPattern(hostname: string): boolean {
@@ -63,11 +99,15 @@ function isTrustedHostPattern(hostname: string): boolean {
   return extraHosts.includes(lower);
 }
 
-function isAllowedOrigin(origin: string, req: Request): boolean {
+export function isAllowedOrigin(origin: string, req: Request): boolean {
   try {
     const parsed = new URL(origin);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
       return false;
+    }
+
+    if (isExplicitlyAllowedOrigin(parsed)) {
+      return true;
     }
 
     const directHost = (req.get('host') || '').trim();
@@ -82,7 +122,10 @@ function isAllowedOrigin(origin: string, req: Request): boolean {
     if (forwardedHost && parsed.host === forwardedHost) {
       try {
         const forwardedHostname = new URL(`https://${forwardedHost}`).hostname;
-        if (isTrustedHostPattern(forwardedHostname)) {
+        if (
+          isTrustedHostPattern(forwardedHostname) ||
+          isExplicitlyAllowedOrigin(parsed)
+        ) {
           return true;
         }
       } catch {
@@ -181,6 +224,7 @@ export interface RateLimitOverrides {
   exploreMax?: number;
   tryItMax?: number;
   opportunitiesMax?: number;
+  redisUrl?: string;
 }
 
 export interface RouteRateLimiters {
@@ -198,42 +242,52 @@ export function createRouteRateLimiters(
 ): RouteRateLimiters {
   const windowMs = overrides?.windowMs ?? 60_000;
 
-  const makeLimiter = (max: number, message: string) =>
-    rateLimit({
+  const makeLimiter = (prefix: string, max: number, message: string) => {
+    const store = createRateLimitStore(prefix, overrides?.redisUrl);
+    return rateLimit({
       windowMs,
       limit: max,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
       keyGenerator: (req) => getClientIp(req),
       message: { error: message },
+      ...(store ? { store } : {}),
     });
+  };
 
   return {
     pathsLimiter: makeLimiter(
+      'paths',
       overrides?.pathsMax ?? 12,
       'Too many career path requests in a short window. Please wait a moment and try again.'
     ),
     roadmapLimiter: makeLimiter(
+      'roadmap',
       overrides?.roadmapMax ?? 24,
       'Too many roadmap requests in a short window. Please wait a moment and try again.'
     ),
     agentLimiter: makeLimiter(
+      'agent',
       overrides?.agentMax ?? 24,
       'Too many career agent messages right now. Please pause briefly and try again.'
     ),
     doubtLimiter: makeLimiter(
+      'doubt',
       overrides?.doubtMax ?? 18,
       'Too many Doubt Decoder requests right now. Please pause briefly and try again.'
     ),
     exploreLimiter: makeLimiter(
+      'explore',
       overrides?.exploreMax ?? 24,
       'Too many career card requests right now. Please pause briefly and try again.'
     ),
     tryItLimiter: makeLimiter(
+      'tryit',
       overrides?.tryItMax ?? 24,
       'Too many Try-it task requests right now. Please pause briefly and try again.'
     ),
     opportunitiesLimiter: makeLimiter(
+      'opportunities',
       overrides?.opportunitiesMax ?? 18,
       'Too many opportunity search requests right now. Please pause briefly and try again.'
     ),

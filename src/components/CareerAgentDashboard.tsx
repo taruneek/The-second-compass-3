@@ -1,4 +1,5 @@
-import { Flame, ShieldAlert } from 'lucide-react';
+import { CalendarPlus, Check, Flame, ShieldAlert } from 'lucide-react';
+import { useState } from 'react';
 import type {
   AdaptationRecord,
   CareerPathSuggestion,
@@ -6,8 +7,12 @@ import type {
   DiscoverAnswers,
   DoubtEntry,
   RoadmapWeek,
+  StudentState,
 } from '../types/career';
-import { getOverallRoadmapStats } from '../utils/agentLogic';
+import {
+  buildWeeklyScheduleIcs,
+  getOverallRoadmapStats,
+} from '../utils/agentLogic';
 import { AgentChatPanel } from './AgentChatPanel';
 import { AgentWeekChecklist } from './AgentWeekChecklist';
 import { CompassMotif } from './CompassMotif';
@@ -31,6 +36,8 @@ interface CareerAgentDashboardProps {
   isChatLoading: boolean;
   chatError: string | null;
   suggestedPrompts?: string[];
+  fullState?: StudentState;
+  onRestoreState?: (restored: StudentState) => void;
   onSelectWeek: (weekNum: number) => void;
   onToggleTask: (weekNum: number, taskId: string) => void;
   onToggleHonestMode: () => void;
@@ -59,6 +66,8 @@ export function CareerAgentDashboard({
   isChatLoading,
   chatError,
   suggestedPrompts,
+  fullState,
+  onRestoreState,
   onSelectWeek,
   onToggleTask,
   onToggleHonestMode,
@@ -68,6 +77,8 @@ export function CareerAgentDashboard({
   onRetryChat,
   onOpenRoadmap,
 }: CareerAgentDashboardProps) {
+  const [icsDownloaded, setIcsDownloaded] = useState(false);
+
   const activeWeek =
     roadmap.find((w) => w.weekNumber === activeWeekNumber) ?? roadmap[0];
   const overallStats = getOverallRoadmapStats(roadmap);
@@ -79,6 +90,26 @@ export function CareerAgentDashboard({
   if (!activeWeek) {
     return null;
   }
+
+  const handleDownloadIcs = () => {
+    const icsContent = buildWeeklyScheduleIcs({
+      chosenPath,
+      week: activeWeek,
+    });
+    const blob = new Blob([icsContent], {
+      type: 'text/calendar;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `second-compass-week-${activeWeek.weekNumber}.ics`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setIcsDownloaded(true);
+    window.setTimeout(() => setIcsDownloaded(false), 2200);
+  };
 
   return (
     <section className="mx-auto max-w-6xl px-4 pb-24 pt-6 sm:px-6 sm:pb-14 sm:pt-10">
@@ -156,7 +187,7 @@ export function CareerAgentDashboard({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             role="switch"
@@ -185,6 +216,30 @@ export function CareerAgentDashboard({
                 }`}
               />
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadIcs}
+            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[#DCE2DF] bg-[#FAFBFB] px-3.5 py-2 text-xs font-medium text-[#17211F] transition-colors hover:bg-[#EDF2F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+          >
+            {icsDownloaded ? (
+              <>
+                <Check
+                  className="h-3.5 w-3.5 text-[#0F766E]"
+                  aria-hidden="true"
+                />
+                <span>Downloaded .ics</span>
+              </>
+            ) : (
+              <>
+                <CalendarPlus
+                  className="h-3.5 w-3.5 text-[#0F766E]"
+                  aria-hidden="true"
+                />
+                <span>Download Weekly Schedule (.ics)</span>
+              </>
+            )}
           </button>
 
           <button
@@ -248,6 +303,8 @@ export function CareerAgentDashboard({
             activeWeekNumber={activeWeekNumber}
             isDemo={isDemo}
             isSampleResult={isSampleResult}
+            fullState={fullState}
+            onRestoreState={onRestoreState}
           />
         </div>
       </div>

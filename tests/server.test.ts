@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { createApp } from '../server/app.ts';
-import { TtlLruCache } from '../server/cache.ts';
+import {
+  RedisAsyncCache,
+  RedisRateLimitStore,
+  TtlLruCache,
+  type RedisCommandExecutor,
+} from '../server/cache.ts';
 import type { GeminiLikeClient } from '../server/gemini.ts';
 import {
   getSampleRoadmapForPath,
@@ -1222,5 +1228,228 @@ test('POST /api/find-opportunities uses Google Search grounding, extracts verifi
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))
     );
+  }
+});
+
+test('GET /api/healthz and /healthz return { ok: true, uptimeSec } without leaking internals and set strict production CSP', async () => {
+  await withTestServer(
+    async () => '[]',
+    async (baseUrl) => {
+      for (const path of ['/api/healthz', '/healthz']) {
+        const res = await fetch(`${baseUrl}${path}`);
+        assert.equal(res.status, 200);
+        assert.equal(res.headers.get('cache-control'), 'no-store');
+
+        const csp = res.headers.get('content-security-policy') ?? '';
+        assert.match(csp, /script-src 'self'/);
+        assert.doesNotMatch(csp, /script-src[^;]*'unsafe-inline'/);
+        assert.match(csp, /manifest-src 'self'/);
+        assert.match(csp, /worker-src 'self'/);
+        assert.match(csp, /object-src 'none'/);
+
+        const json = (await res.json()) as Record<string, unknown>;
+        assert.equal(json.ok, true);
+        assert.equal(typeof json.uptimeSec, 'number');
+        assert.ok((json.uptimeSec as number) >= 0);
+        assert.equal('primaryModel' in json, false);
+        assert.equal('GEMINI_API_KEY' in json, false);
+        assert.equal('REDIS_URL' in json, false);
+        assert.equal('nodeEnv' in json, false);
+      }
+    }
+  );
+});
+
+test('ALLOWED_ORIGINS permits explicitly configured custom domains and rejects unlisted origins', async () => {
+  const prevAllowed = process.env.ALLOWED_ORIGINS;
+  process.env.ALLOWED_ORIGINS =
+    'https://compass.mycollege.edu, custom-domain.example';
+
+  try {
+    await withTestServer(
+      async () => JSON.stringify(SAMPLE_CAREER_PATHS),
+      async (baseUrl) => {
+        const allowedFullOrigin = await fetch(`${baseUrl}/api/suggest-paths`, {
+          method: 'POST',
+          headers: {
+            ...VALID_HEADERS,
+            Origin: 'https://compass.mycollege.edu',
+          },
+          body: JSON.stringify({ answers: DEMO_STUDENT_ANSWERS }),
+        });
+        assert.equal(allowedFullOrigin.status, 200);
+
+        const allowedHostOrigin = await fetch(`${baseUrl}/api/suggest-paths`, {
+          method: 'POST',
+          headers: {
+            ...VALID_HEADERS,
+            Origin: 'https://custom-domain.example',
+          },
+          body: JSON.stringify({ answers: DEMO_STUDENT_ANSWERS }),
+        });
+        assert.equal(allowedHostOrigin.status, 200);
+
+        const rejectedOrigin = await fetch(`${baseUrl}/api/suggest-paths`, {
+          method: 'POST',
+          headers: {
+            ...VALID_HEADERS,
+            Origin: 'https://unlisted-site.example',
+          },
+          body: JSON.stringify({ answers: DEMO_STUDENT_ANSWERS }),
+        });
+        assert.equal(rejectedOrigin.status, 403);
+      }
+    );
+  } finally {
+    if (prevAllowed === undefined) {
+      delete process.env.ALLOWED_ORIGINS;
+    } else {
+      process.env.ALLOWED_ORIGINS = prevAllowed;
+    }
+  }
+});
+
+test('RedisAsyncCache and RedisRateLimitStore support Redis round-trips and fall back safely on Redis errors', async () => {
+  const kv = new Map<string, string>();
+  let failRedis = false;
+
+  const mockRedis: RedisCommandExecutor = {
+    command: async (args) => {
+      if (failRedis) {
+        throw new Error('Redis connection refused');
+      }
+      const cmd = String(args[0]).toUpperCase();
+      const key = String(args[1] ?? '');
+      if (cmd === 'SET') {
+        kv.set(key, String(args[2] ?? ''));
+        return 'OK';
+      }
+      if (cmd === 'GET') {
+        return kv.has(key) ? (kv.get(key) ?? null) : null;
+      }
+      if (cmd === 'INCR') {
+        const next = (Number(kv.get(key)) || 0) + 1;
+        kv.set(key, String(next));
+        return next;
+      }
+      if (cmd === 'PTTL') {
+        return kv.has(key) ? 45_000 : -2;
+      }
+      if (cmd === 'PEXPIRE') {
+        return 1;
+      }
+      if (cmd === 'DECR') {
+        const next = (Number(kv.get(key)) || 0) - 1;
+        kv.set(key, String(next));
+        return next;
+      }
+      if (cmd === 'DEL') {
+        return kv.delete(key) ? 1 : 0;
+      }
+      return null;
+    },
+    close: async () => {},
+  };
+
+  const asyncCache = new RedisAsyncCache<{ ok: boolean }>({
+    redis: mockRedis,
+    ttlMs: 30_000,
+    keyPrefix: 'test:cache:',
+  });
+  await asyncCache.set('paths-1', { ok: true });
+  assert.deepEqual(await asyncCache.get('paths-1'), { ok: true });
+  assert.equal(await asyncCache.has('paths-1'), true);
+
+  // When Redis fails transiently, L1 TtlLruCache continues serving safely
+  failRedis = true;
+  assert.deepEqual(await asyncCache.get('paths-1'), { ok: true });
+  await asyncCache.set('paths-2', { ok: false });
+  assert.deepEqual(await asyncCache.get('paths-2'), { ok: false });
+
+  // Rate limit store works with Redis and falls back to local Map on Redis outage
+  failRedis = false;
+  const rlStore = new RedisRateLimitStore(mockRedis, 'test:rl:');
+  rlStore.init({ windowMs: 60_000 } as never);
+  const hit1 = await rlStore.increment('127.0.0.1');
+  assert.equal(hit1.totalHits, 1);
+  const hit2 = await rlStore.increment('127.0.0.1');
+  assert.equal(hit2.totalHits, 2);
+  await rlStore.resetKey('127.0.0.1');
+  assert.equal(await rlStore.get('127.0.0.1'), undefined);
+
+  failRedis = true;
+  const fallbackHit = await rlStore.increment('127.0.0.1');
+  assert.equal(fallbackHit.totalHits, 1);
+  await rlStore.shutdown();
+});
+
+test('NODE_ENV=production node server.ts starts cleanly, serves /api/healthz, and exits gracefully on SIGTERM', async () => {
+  const child = spawn(process.execPath, ['server.ts'], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      NODE_ENV: 'production',
+      PORT: '0',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.on('data', (chunk) => {
+    stdout += String(chunk);
+  });
+  child.stderr?.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
+
+  try {
+    const port = await new Promise<number>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        reject(
+          new Error(
+            `Timed out waiting for production server startup. stdout=${stdout} stderr=${stderr}`
+          )
+        );
+      }, 10_000);
+
+      const checkOutput = () => {
+        const match = stdout.match(/http:\/\/localhost:(\d+)/);
+        if (match) {
+          clearTimeout(timeout);
+          resolve(Number(match[1]));
+        }
+      };
+
+      child.stdout?.on('data', checkOutput);
+      child.once('exit', (code) => {
+        clearTimeout(timeout);
+        reject(
+          new Error(
+            `Production server exited prematurely (${code}). stderr=${stderr}`
+          )
+        );
+      });
+    });
+
+    const healthRes = await fetch(`http://127.0.0.1:${port}/api/healthz`);
+    assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json()) as {
+      ok: boolean;
+      uptimeSec: number;
+    };
+    assert.equal(healthJson.ok, true);
+    assert.equal(typeof healthJson.uptimeSec, 'number');
+
+    const exitPromise = new Promise<number | null>((resolve) => {
+      child.once('exit', (code) => resolve(code));
+    });
+    child.kill('SIGTERM');
+    const exitCode = await exitPromise;
+    assert.equal(exitCode, 0);
+  } finally {
+    if (child.exitCode === null && !child.killed) {
+      child.kill('SIGKILL');
+    }
   }
 });

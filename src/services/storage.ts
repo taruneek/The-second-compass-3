@@ -8,6 +8,7 @@ import type {
   DiscoverAnswers,
   DoubtEntry,
   ExploredCareerDetails,
+  OpportunityBookmarkStatus,
   OpportunityItem,
   OpportunityRadarResult,
   OpportunityReadiness,
@@ -474,6 +475,36 @@ function sanitizeStoredOpportunitiesByKey(
   return out;
 }
 
+function sanitizeStoredOpportunityBookmarks(
+  rawIds: unknown,
+  rawStatusMap: unknown
+): {
+  savedOpportunityIds: string[];
+  opportunityStatusById: Record<string, OpportunityBookmarkStatus>;
+} {
+  const statusMap: Record<string, OpportunityBookmarkStatus> = {};
+
+  if (isPlainRecord(rawStatusMap)) {
+    for (const [oppId, status] of Object.entries(rawStatusMap).slice(0, 60)) {
+      const cleanId = sanitizeText(oppId, 70);
+      if (cleanId && (status === 'saved' || status === 'applied')) {
+        statusMap[cleanId] = status;
+      }
+    }
+  }
+
+  for (const id of sanitizeStringArray(rawIds, 60, 70)) {
+    if (!statusMap[id]) {
+      statusMap[id] = 'saved';
+    }
+  }
+
+  return {
+    savedOpportunityIds: Object.keys(statusMap),
+    opportunityStatusById: statusMap,
+  };
+}
+
 export function createInitialState(): StudentState {
   return {
     stage: 'welcome',
@@ -496,6 +527,8 @@ export function createInitialState(): StudentState {
     triedTasks: [],
     skillStatusByCareer: {},
     opportunitiesByKey: {},
+    savedOpportunityIds: [],
+    opportunityStatusById: {},
   };
 }
 
@@ -506,7 +539,8 @@ export function hasSavedProgress(state: StudentState): boolean {
     state.roadmap.length > 0 ||
     state.triedTasks.length > 0 ||
     Object.keys(state.exploredCareersById).length > 0 ||
-    state.doubts.length > 0
+    state.doubts.length > 0 ||
+    state.savedOpportunityIds.length > 0
   );
 }
 
@@ -560,6 +594,11 @@ export function loadStudentState(
         ? sanitizeText(parsed.activeExploredCareerId, 80) || null
         : null;
 
+    const bookmarks = sanitizeStoredOpportunityBookmarks(
+      parsed.savedOpportunityIds,
+      parsed.opportunityStatusById
+    );
+
     const merged: StudentState = {
       ...base,
       stage,
@@ -593,6 +632,8 @@ export function loadStudentState(
       opportunitiesByKey: sanitizeStoredOpportunitiesByKey(
         parsed.opportunitiesByKey
       ),
+      savedOpportunityIds: bookmarks.savedOpportunityIds,
+      opportunityStatusById: bookmarks.opportunityStatusById,
     };
 
     if (
@@ -636,4 +677,88 @@ export function clearStudentState(
   } catch {
     // Ignore
   }
+}
+
+const BACKUP_RECOGNIZED_KEYS = [
+  'answers',
+  'suggestedPaths',
+  'roadmap',
+  'doubts',
+  'triedTasks',
+  'exploredCareersById',
+  'savedOpportunityIds',
+  'opportunityStatusById',
+  'stage',
+];
+
+export function serializeStudentStateBackup(state: StudentState): string {
+  return JSON.stringify(
+    {
+      app: 'second-compass',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      state,
+    },
+    null,
+    2
+  );
+}
+
+export function parseBackupStudentState(rawJson: string): {
+  state: StudentState | null;
+  error: string | null;
+} {
+  if (typeof rawJson !== 'string' || !rawJson.trim()) {
+    return { state: null, error: 'Selected backup file is empty.' };
+  }
+  if (rawJson.length > 750_000) {
+    return { state: null, error: 'Backup file is too large to restore.' };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return {
+      state: null,
+      error: 'That file is not valid Second Compass JSON.',
+    };
+  }
+
+  if (!isPlainRecord(parsed)) {
+    return { state: null, error: 'Backup JSON must be an object.' };
+  }
+
+  if (parsed.app !== undefined && parsed.app !== 'second-compass') {
+    return {
+      state: null,
+      error: 'This JSON file is not a Second Compass backup.',
+    };
+  }
+
+  const candidate = isPlainRecord(parsed.state) ? parsed.state : parsed;
+  const hasRecognizedShape = BACKUP_RECOGNIZED_KEYS.some((key) =>
+    Object.prototype.hasOwnProperty.call(candidate, key)
+  );
+  if (!hasRecognizedShape) {
+    return {
+      state: null,
+      error: 'Backup file does not contain Second Compass progress fields.',
+    };
+  }
+
+  const memStore = new Map<string, string>();
+  memStore.set(STORAGE_KEY, JSON.stringify(candidate));
+  const memStorage: StorageLike = {
+    getItem: (key: string) => memStore.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      memStore.set(key, value);
+    },
+    removeItem: (key: string) => {
+      memStore.delete(key);
+    },
+  };
+
+  const sanitized = loadStudentState(memStorage);
+  return { state: sanitized, error: null };
 }

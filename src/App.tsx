@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { AboutPrivacyModal } from './components/AboutPrivacyModal';
 import { BottomNav } from './components/BottomNav';
 import { ConfirmModal } from './components/ConfirmModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -9,6 +10,7 @@ import { TryItModal } from './components/TryItModal';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { useCompassApp } from './hooks/useCompassApp';
 import type { AppStage } from './types/career';
+import { usePwaInstallAndOffline } from './utils/pwa';
 
 const HomeScreen = lazy(() =>
   import('./components/HomeScreen').then((m) => ({ default: m.HomeScreen }))
@@ -138,7 +140,9 @@ export default function App() {
     opportunitiesLoading,
     opportunitiesError,
     handleLoadOpportunities,
+    handleToggleOpportunityStatus,
     handleAskOpportunityPrep,
+    handleRestoreBackupState,
     handleRetakeQuiz,
     handleConfirmStartOver,
     handleNavigate,
@@ -150,6 +154,8 @@ export default function App() {
   const [exploreTab, setExploreTab] = useState<'careers' | 'opportunities'>(
     'careers'
   );
+  const [aboutPrivacyOpen, setAboutPrivacyOpen] = useState(false);
+  const { canInstall, isOffline, promptInstall } = usePwaInstallAndOffline();
   const mainRef = useRef<HTMLElement | null>(null);
   const prevStageRef = useRef<AppStage>(state.stage);
 
@@ -402,6 +408,7 @@ export default function App() {
                 onTakeQuiz={handleRetakeQuiz}
                 activeCareerPath={chosenPath}
                 opportunitiesByKey={state.opportunitiesByKey}
+                opportunityStatusById={state.opportunityStatusById}
                 opportunitiesLoading={opportunitiesLoading}
                 opportunitiesError={opportunitiesError}
                 isDemoSample={state.isSampleResult}
@@ -410,6 +417,7 @@ export default function App() {
                 onLoadOpportunities={(params) =>
                   void handleLoadOpportunities(params)
                 }
+                onSetOpportunityStatus={handleToggleOpportunityStatus}
                 onAskOpportunityPrep={handleAskOpportunityPrep}
               />
             )}
@@ -437,6 +445,8 @@ export default function App() {
                 chatError={chatError}
                 suggestedPrompts={suggestedPrompts}
                 skillStatusOverrides={skillOverrides}
+                fullState={state}
+                onRestoreState={handleRestoreBackupState}
                 onSelectWeek={(weekNum) =>
                   setState((prev) => ({ ...prev, activeWeekNumber: weekNum }))
                 }
@@ -467,6 +477,7 @@ export default function App() {
                 onOpenExplore={() => handleNavigate('explore')}
                 onStartQuiz={handleRetakeQuiz}
                 opportunitiesByKey={state.opportunitiesByKey}
+                opportunityStatusById={state.opportunityStatusById}
                 opportunitiesLoading={opportunitiesLoading}
                 opportunitiesError={opportunitiesError}
                 subView={planSubView}
@@ -474,6 +485,7 @@ export default function App() {
                 onLoadOpportunities={(params) =>
                   void handleLoadOpportunities(params)
                 }
+                onSetOpportunityStatus={handleToggleOpportunityStatus}
                 onAskOpportunityPrep={handleAskOpportunityPrep}
               />
             )}
@@ -517,6 +529,8 @@ export default function App() {
                 adaptError={adaptError}
                 isChatLoading={chatLoading}
                 chatError={chatError}
+                fullState={state}
+                onRestoreState={handleRestoreBackupState}
                 onSelectWeek={(weekNum) =>
                   setState((prev) => ({ ...prev, activeWeekNumber: weekNum }))
                 }
@@ -574,7 +588,30 @@ export default function App() {
         </main>
 
         <footer className="border-t border-[#E3E8E5] bg-[#F4F6F5] px-4 py-4 pb-20 text-center text-xs text-[#4A5954] md:pb-5">
-          Free to use. Your answers stay on your device.
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-center gap-x-4 gap-y-1.5">
+            <span>Free to use. Your answers stay on your device.</span>
+            {isOffline && (
+              <span role="status" className="font-semibold text-[#7C4A15]">
+                Offline — saved plan available
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setAboutPrivacyOpen(true)}
+              className="inline-flex min-h-[36px] items-center font-semibold text-[#0F766E] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+            >
+              About &amp; Privacy
+            </button>
+            {canInstall && (
+              <button
+                type="button"
+                onClick={() => void promptInstall()}
+                className="inline-flex min-h-[36px] items-center rounded-lg border border-[#DCE2DF] bg-white px-2.5 py-1 font-semibold text-[#0F766E] transition-colors hover:bg-[#EDF2F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+              >
+                Install app
+              </button>
+            )}
+          </div>
         </footer>
 
         <BottomNav stage={state.stage} onNavigate={handleNavigate} />
@@ -626,6 +663,11 @@ export default function App() {
           confirmLabel="Yes, start over"
           onConfirm={handleConfirmStartOver}
           onCancel={() => setStartOverOpen(false)}
+        />
+
+        <AboutPrivacyModal
+          open={aboutPrivacyOpen}
+          onClose={() => setAboutPrivacyOpen(false)}
         />
 
         {IS_DEV && DebugPanel && debugOpen && (

@@ -17,6 +17,7 @@ import {
 import type {
   CareerPathSuggestion,
   ExploredCareerDetails,
+  OpportunityBookmarkStatus,
   OpportunityCategory,
   OpportunityItem,
   OpportunityRadarResult,
@@ -40,6 +41,7 @@ interface ExploreViewProps {
   onTakeQuiz: () => void;
   activeCareerPath?: CareerPathSuggestion | null;
   opportunitiesByKey?: Record<string, OpportunityRadarResult>;
+  opportunityStatusById?: Record<string, OpportunityBookmarkStatus>;
   opportunitiesLoading?: boolean;
   opportunitiesError?: string | null;
   isDemoSample?: boolean;
@@ -53,6 +55,10 @@ interface ExploreViewProps {
     locationHint?: string;
     forceRefresh?: boolean;
   }) => void;
+  onSetOpportunityStatus?: (
+    opportunityId: string,
+    status: OpportunityBookmarkStatus
+  ) => void;
   onAskOpportunityPrep?: (opportunity: OpportunityItem) => void;
 }
 
@@ -139,12 +145,14 @@ export function ExploreView({
   onTakeQuiz,
   activeCareerPath = null,
   opportunitiesByKey = {},
+  opportunityStatusById = {},
   opportunitiesLoading = false,
   opportunitiesError = null,
   isDemoSample = false,
   exploreTab: controlledExploreTab,
   onExploreTabChange,
   onLoadOpportunities,
+  onSetOpportunityStatus,
   onAskOpportunityPrep,
 }: ExploreViewProps) {
   const [query, setQuery] = useState('');
@@ -442,10 +450,12 @@ export function ExploreView({
             }
             chosenPath={opportunityTarget ?? activeCareerPath}
             opportunitiesByKey={opportunitiesByKey}
+            opportunityStatusById={opportunityStatusById}
             isLoading={opportunitiesLoading}
             error={opportunitiesError}
             isDemoSample={isDemoSample}
             onLoadOpportunities={onLoadOpportunities}
+            onSetOpportunityStatus={onSetOpportunityStatus}
             onAskPrep={onAskOpportunityPrep}
           />
         </div>

@@ -216,3 +216,99 @@ export function buildStudyLogMarkdown(params: {
 
   return lines.join('\n');
 }
+
+function escapeIcsText(value: string): string {
+  return value
+    .replace(/\\/g, '\\\\')
+    .replace(/\r?\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+function padTwo(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatIcsLocalDateTime(d: Date): string {
+  return (
+    `${d.getFullYear()}${padTwo(d.getMonth() + 1)}${padTwo(d.getDate())}` +
+    `T${padTwo(d.getHours())}${padTwo(d.getMinutes())}${padTwo(d.getSeconds())}`
+  );
+}
+
+function formatIcsUtcStamp(d: Date): string {
+  return (
+    `${d.getUTCFullYear()}${padTwo(d.getUTCMonth() + 1)}${padTwo(d.getUTCDate())}` +
+    `T${padTwo(d.getUTCHours())}${padTwo(d.getUTCMinutes())}${padTwo(d.getUTCSeconds())}Z`
+  );
+}
+
+function parseTaskDurationMinutes(estimatedTime: string): number {
+  const lower = estimatedTime.toLowerCase();
+  const hrMatch = lower.match(/(\d+(?:\.\d+)?)\s*h/);
+  const minMatch = lower.match(/(\d+)\s*m/);
+  let minutes = 0;
+  if (hrMatch) {
+    minutes += Math.round(parseFloat(hrMatch[1]) * 60);
+  }
+  if (minMatch) {
+    minutes += parseInt(minMatch[1], 10);
+  }
+  if (minutes <= 0) {
+    return 45;
+  }
+  return Math.max(15, Math.min(240, minutes));
+}
+
+export function buildWeeklyScheduleIcs(params: {
+  chosenPath: CareerPathSuggestion | null;
+  week: RoadmapWeek;
+  startDate?: Date;
+}): string {
+  const { chosenPath, week, startDate = new Date() } = params;
+  const dtStamp = formatIcsUtcStamp(startDate);
+  const pathTitle = chosenPath?.title ?? 'Career Exploration';
+  const dayOffsets = [1, 3, 5, 6];
+
+  const lines: string[] = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Second Compass//Weekly Study Schedule//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    `X-WR-CALNAME:${escapeIcsText(`Second Compass — Week ${week.weekNumber}`)}`,
+  ];
+
+  week.tasks.forEach((task, idx) => {
+    const offsetDays = idx < dayOffsets.length ? dayOffsets[idx] : idx + 2;
+    const eventStart = new Date(startDate.getTime());
+    eventStart.setDate(eventStart.getDate() + offsetDays);
+    eventStart.setHours(18, 0, 0, 0);
+
+    const durationMins = parseTaskDurationMinutes(task.estimatedTime);
+    const eventEnd = new Date(eventStart.getTime() + durationMins * 60_000);
+
+    const summary = `[Week ${week.weekNumber}] ${task.label}`;
+    const description = [
+      `Path: ${pathTitle}`,
+      `Week ${week.weekNumber} Theme: ${week.theme}`,
+      `Mini-project: ${week.project.title}`,
+      `Estimated time: ${task.estimatedTime}`,
+      task.done ? 'Status: Already marked done' : 'Status: Planned focus block',
+    ].join('\n');
+
+    lines.push('BEGIN:VEVENT');
+    lines.push(
+      `UID:second-compass-w${week.weekNumber}-${task.id.replace(/[^a-zA-Z0-9_-]/g, '')}-${idx}@secondcompass.app`
+    );
+    lines.push(`DTSTAMP:${dtStamp}`);
+    lines.push(`DTSTART:${formatIcsLocalDateTime(eventStart)}`);
+    lines.push(`DTEND:${formatIcsLocalDateTime(eventEnd)}`);
+    lines.push(`SUMMARY:${escapeIcsText(summary)}`);
+    lines.push(`DESCRIPTION:${escapeIcsText(description)}`);
+    lines.push('END:VEVENT');
+  });
+
+  lines.push('END:VCALENDAR');
+  return `${lines.join('\r\n')}\r\n`;
+}

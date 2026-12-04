@@ -4,7 +4,7 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type TtlLruCache } from '../cache.ts';
+import { canonicalizePayload, type AsyncCache } from '../cache.ts';
 import type { GeminiAttemptLog, GeminiClientFactory } from '../gemini.ts';
 import { getClientIp } from '../middleware/security.ts';
 import {
@@ -20,7 +20,7 @@ import {
 
 export interface PathsRouterDeps {
   getClient: GeminiClientFactory;
-  cache: TtlLruCache<unknown>;
+  cache: AsyncCache<unknown>;
   limiter: RequestHandler;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
@@ -46,7 +46,7 @@ async function handleSuggestPathsStream(
 
   const sse = createSseChannel(res);
   const cacheKey = `paths:${canonicalizePayload(answers)}`;
-  const cachedPaths = deps.cache.get(cacheKey);
+  const cachedPaths = await deps.cache.get(cacheKey);
   if (Array.isArray(cachedPaths) && cachedPaths.length > 0) {
     cachedPaths.forEach((pathItem, index) => {
       sse.sendEvent('path', { index, path: pathItem });
@@ -73,7 +73,7 @@ async function handleSuggestPathsStream(
       includeDebug,
     });
     if (collectedPaths.length > 0) {
-      deps.cache.set(cacheKey, collectedPaths);
+      await deps.cache.set(cacheKey, collectedPaths);
     }
     sse.sendEvent(
       'done',
@@ -98,7 +98,7 @@ async function handleSuggestPaths(
     const { answers } = validateSuggestPathsBody(req.body);
 
     const cacheKey = `paths:${canonicalizePayload(answers)}`;
-    const cached = deps.cache.get(cacheKey);
+    const cached = await deps.cache.get(cacheKey);
     if (Array.isArray(cached) && cached.length > 0) {
       res.json(
         includeDebug
@@ -115,7 +115,7 @@ async function handleSuggestPaths(
       retryDelaysMs: deps.retryDelaysMs,
       debugLogs,
     });
-    deps.cache.set(cacheKey, paths);
+    await deps.cache.set(cacheKey, paths);
     res.json(
       includeDebug
         ? { paths, cached: false, debugLogs }

@@ -1621,3 +1621,265 @@ test('OpportunitiesPanel renders grounded hackathons/internships with verified s
   fireEvent.click(prepButtons[0]);
   assert.equal(prepClickedTitle, 'MLH Beginner-Friendly Weekend Hackathons');
 });
+
+test('MyCompassCard downloads JSON backup, restores valid JSON, rejects bad JSON, and passes axe audit', async () => {
+  const chosenPath = SAMPLE_CAREER_PATHS[0];
+  const roadmap = getSampleRoadmapForPath(chosenPath.id);
+  const fullState: StudentState = {
+    ...createInitialState(),
+    stage: 'plan',
+    answers: DEMO_STUDENT_ANSWERS,
+    suggestedPaths: SAMPLE_CAREER_PATHS,
+    chosenPathId: chosenPath.id,
+    roadmap,
+    activeWeekNumber: 1,
+  };
+
+  const createdBlobs: Blob[] = [];
+  let downloadedFilename = '';
+  const origCreateObjectUrl = URL.createObjectURL;
+  const origRevokeObjectUrl = URL.revokeObjectURL;
+  URL.createObjectURL = ((blob: Blob) => {
+    createdBlobs.push(blob);
+    return 'blob:backup-json';
+  }) as typeof URL.createObjectURL;
+  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+  const origAnchorClick = dom.window.HTMLAnchorElement.prototype.click;
+  dom.window.HTMLAnchorElement.prototype.click = function (
+    this: HTMLAnchorElement
+  ) {
+    downloadedFilename = this.download;
+  };
+
+  let restoredState: StudentState | null = null;
+  try {
+    const { container } = render(
+      React.createElement(
+        'main',
+        null,
+        React.createElement(MyCompassCard, {
+          answers: DEMO_STUDENT_ANSWERS,
+          chosenPath,
+          topSuggestedPath: chosenPath,
+          roadmap,
+          activeWeekNumber: 1,
+          isDemo: true,
+          isSampleResult: true,
+          fullState,
+          onRestoreState: (s) => {
+            restoredState = s;
+          },
+        })
+      )
+    );
+
+    await assertZeroAxeViolations(container, 'MyCompassCard Backup Controls');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Save Backup \(\.json\)/i })
+    );
+    assert.equal(downloadedFilename, 'second-compass-backup.json');
+    assert.equal(createdBlobs.length, 1);
+    const backupText = await createdBlobs[0].text();
+    assert.match(backupText, /"app": "second-compass"/);
+
+    const fileInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+    assert.ok(fileInput);
+
+    // Invalid JSON upload triggers inline role="alert" error
+    const badFile = new dom.window.File(['{invalid'], 'bad.json', {
+      type: 'application/json',
+    });
+    if (typeof badFile.text !== 'function') {
+      Object.defineProperty(badFile, 'text', {
+        value: async () => '{invalid',
+      });
+    }
+    fireEvent.change(fileInput, { target: { files: [badFile] } });
+    await waitFor(() => {
+      assert.ok(screen.getByRole('alert'));
+    });
+    assert.equal(restoredState, null);
+
+    // Valid JSON backup upload invokes onRestoreState with sanitized state
+    const validFile = new dom.window.File([backupText], 'backup.json', {
+      type: 'application/json',
+    });
+    if (typeof validFile.text !== 'function') {
+      Object.defineProperty(validFile, 'text', {
+        value: async () => backupText,
+      });
+    }
+    fireEvent.change(fileInput, { target: { files: [validFile] } });
+    await waitFor(() => {
+      assert.ok(restoredState);
+    });
+    assert.equal(restoredState!.chosenPathId, chosenPath.id);
+  } finally {
+    URL.createObjectURL = origCreateObjectUrl;
+    URL.revokeObjectURL = origRevokeObjectUrl;
+    dom.window.HTMLAnchorElement.prototype.click = origAnchorClick;
+  }
+});
+
+test('CareerAgentDashboard downloads Weekly Schedule (.ics) for the active week', async () => {
+  const chosenPath = SAMPLE_CAREER_PATHS[0];
+  const roadmap = getSampleRoadmapForPath(chosenPath.id);
+  const createdBlobs: Blob[] = [];
+  let exportedFilename = '';
+
+  const origCreateObjectUrl = URL.createObjectURL;
+  const origRevokeObjectUrl = URL.revokeObjectURL;
+  URL.createObjectURL = ((blob: Blob) => {
+    createdBlobs.push(blob);
+    return 'blob:ics-file';
+  }) as typeof URL.createObjectURL;
+  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+  const origAnchorClick = dom.window.HTMLAnchorElement.prototype.click;
+  dom.window.HTMLAnchorElement.prototype.click = function (
+    this: HTMLAnchorElement
+  ) {
+    exportedFilename = this.download;
+  };
+
+  try {
+    render(
+      React.createElement(
+        'main',
+        null,
+        React.createElement(CareerAgentDashboard, {
+          answers: DEMO_STUDENT_ANSWERS,
+          chosenPath,
+          topSuggestedPath: chosenPath,
+          isDemo: true,
+          isSampleResult: true,
+          roadmap,
+          loadingWeeks: [],
+          activeWeekNumber: 1,
+          honestMode: false,
+          adaptationHistory: [],
+          chatMessages: [],
+          isAdapting: false,
+          adaptError: null,
+          isChatLoading: false,
+          chatError: null,
+          onSelectWeek: () => {},
+          onToggleTask: () => {},
+          onToggleHonestMode: () => {},
+          onAdaptNextWeek: () => {},
+          onRetryAdapt: () => {},
+          onSendChat: () => {},
+          onRetryChat: () => {},
+          onOpenRoadmap: () => {},
+        })
+      )
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Download Weekly Schedule \(\.ics\)/i,
+      })
+    );
+    assert.equal(exportedFilename, 'second-compass-week-1.ics');
+    assert.equal(createdBlobs.length, 1);
+    const icsText = await createdBlobs[0].text();
+    assert.match(icsText, /BEGIN:VCALENDAR/);
+    assert.match(icsText, /BEGIN:VEVENT/);
+    assert.match(icsText, /END:VCALENDAR/);
+  } finally {
+    URL.createObjectURL = origCreateObjectUrl;
+    URL.revokeObjectURL = origRevokeObjectUrl;
+    dom.window.HTMLAnchorElement.prototype.click = origAnchorClick;
+  }
+});
+
+test('OpportunitiesPanel supports Save and Applied bookmarking, Saved & Applied filter, and passes axe audit', async () => {
+  const { OpportunitiesPanel } =
+    await import('../src/components/OpportunitiesPanel.tsx');
+  const { getSampleOpportunitiesForCareer } =
+    await import('../src/data/demoSample.ts');
+
+  const sample = getSampleOpportunitiesForCareer(
+    'Creative Technologist & UI Engineer'
+  );
+
+  function BookmarkHarness() {
+    const [statusMap, setStatusMap] = React.useState<
+      Record<string, 'saved' | 'applied'>
+    >({});
+
+    return React.createElement(
+      'main',
+      null,
+      React.createElement(OpportunitiesPanel, {
+        careerKey: 'ui-ux-frontend-engineering',
+        careerTitle: 'Creative Technologist & UI Engineer',
+        opportunitiesByKey: {
+          'ui-ux-frontend-engineering:all': sample,
+        },
+        opportunityStatusById: statusMap,
+        isLoading: false,
+        error: null,
+        onLoadOpportunities: () => {},
+        onSetOpportunityStatus: (id, status) => {
+          setStatusMap((prev) => {
+            const next = { ...prev };
+            if (next[id] === status) {
+              delete next[id];
+            } else {
+              next[id] = status;
+            }
+            return next;
+          });
+        },
+      })
+    );
+  }
+
+  const { container } = render(React.createElement(BookmarkHarness));
+  const firstTitle = sample.opportunities[0].title;
+  const secondTitle = sample.opportunities[1].title;
+
+  fireEvent.click(
+    screen.getByRole('button', { name: new RegExp(`^Save ${firstTitle}`, 'i') })
+  );
+  assert.ok(screen.getByRole('button', { name: /Saved & Applied \(1\)/i }));
+
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: new RegExp(`Mark applied for ${firstTitle}`, 'i'),
+    })
+  );
+  await assertZeroAxeViolations(container, 'OpportunitiesPanel Bookmarks');
+
+  // Filter to Saved & Applied shows only the bookmarked card
+  fireEvent.click(
+    screen.getByRole('button', { name: /Saved & Applied \(1\)/i })
+  );
+  assert.ok(screen.getByText(firstTitle));
+  assert.equal(screen.queryByText(secondTitle), null);
+});
+
+test('App footer About & Privacy button opens modal, passes axe audit, and restores focus on Escape', async () => {
+  dom.window.localStorage.clear();
+  const appRes = render(React.createElement(App));
+  await waitFor(() => assert.match(document.title, /Second Compass/));
+
+  const aboutBtn = screen.getByRole('button', { name: /About & Privacy/i });
+  aboutBtn.focus();
+  fireEvent.click(aboutBtn);
+
+  const dialog = screen.getByRole('dialog', { name: /About & Privacy/i });
+  await assertZeroAxeViolations(dialog, 'AboutPrivacyModal');
+  assert.ok(screen.getByText(/What stays on your device/i));
+  assert.ok(screen.getByText(/Estimates & deadline verification/i));
+
+  fireEvent.keyDown(document, { key: 'Escape' });
+  assert.equal(screen.queryByRole('dialog'), null);
+  assert.equal(document.activeElement, aboutBtn);
+
+  appRes.unmount();
+  cleanup();
+});

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
-import { serverResponseCache, type TtlLruCache } from './cache.ts';
+import { serverResponseCache, type AsyncCache } from './cache.ts';
 import {
   GEMINI_ATTEMPT_TIMEOUT_MS,
   geminiSemaphore,
@@ -30,7 +30,7 @@ export interface CreateAppOptions {
   requireOrigin?: boolean;
   diagnosticsToken?: string;
   getClient?: GeminiClientFactory;
-  cache?: TtlLruCache<unknown>;
+  cache?: AsyncCache<unknown>;
   rateLimitOverrides?: RateLimitOverrides;
   retryDelaysMs?: number[];
 }
@@ -72,8 +72,18 @@ export function createApp(options: CreateAppOptions = {}): Express {
   app.use(buildHelmetMiddleware({ isDev }));
   app.use(express.json({ limit: '1mb' }));
 
+  const handleHealthz = (_req: Request, res: Response) => {
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      uptimeSec: Math.round(process.uptime()),
+    });
+  };
+  app.get('/healthz', handleHealthz);
+  app.get('/api/healthz', handleHealthz);
+
   // Non-sensitive runtime & model diagnostics (gated in production)
-  app.get('/api/gemini-diagnostics', (req: Request, res: Response) => {
+  app.get('/api/gemini-diagnostics', async (req: Request, res: Response) => {
     if (
       !isDev &&
       (!diagnosticsToken ||
@@ -83,6 +93,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       return;
     }
 
+    const cacheEntries = await cache.size();
     res.json({
       primaryModel: PRIMARY_MODEL,
       featureModels: {
@@ -102,7 +113,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       timeoutSeconds: Math.round(GEMINI_ATTEMPT_TIMEOUT_MS / 1000),
       activeGeminiCalls: geminiSemaphore.getActiveCount(),
       queuedGeminiCalls: geminiSemaphore.getQueuedCount(),
-      cacheEntries: cache.size(),
+      cacheEntries,
       hasApiKeyConfigured: Boolean(process.env.GEMINI_API_KEY),
       nodeEnv: process.env.NODE_ENV || 'development',
     });

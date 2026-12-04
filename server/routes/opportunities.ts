@@ -4,7 +4,7 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type TtlLruCache } from '../cache.ts';
+import { canonicalizePayload, type AsyncCache } from '../cache.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -38,7 +38,7 @@ import {
 
 export interface OpportunitiesRouterDeps {
   getClient: GeminiClientFactory;
-  cache: TtlLruCache<unknown>;
+  cache: AsyncCache<unknown>;
   limiter: RequestHandler;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
@@ -261,7 +261,7 @@ export function createOpportunitiesRouter(
         })}`;
 
         if (!parsed.forceRefresh) {
-          const cached = deps.cache.get(cacheKey);
+          const cached = await deps.cache.get(cacheKey);
           if (cached) {
             res.json({ result: cached, cached: true, debugLogs: [] });
             return;
@@ -354,7 +354,7 @@ export function createOpportunitiesRouter(
           );
         }
 
-        deps.cache.set(cacheKey, normalized);
+        await deps.cache.set(cacheKey, normalized);
         res.json({
           result: normalized,
           debugLogs: includeDebug ? attemptLogs : undefined,

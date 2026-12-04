@@ -6,11 +6,13 @@ import type {
   ChatMessage,
   DiscoverAnswers,
   DoubtEntry,
+  OpportunityBookmarkStatus,
   OpportunityCategory,
   OpportunityItem,
   OpportunityRadarResult,
   RoadmapWeek,
   SkillStatus,
+  StudentState,
 } from '../types/career';
 import { CareerAgentDashboard } from './CareerAgentDashboard';
 import { OpportunitiesPanel } from './OpportunitiesPanel';
@@ -54,6 +56,7 @@ interface PlanViewProps {
   onOpenExplore: () => void;
   onStartQuiz: () => void;
   opportunitiesByKey?: Record<string, OpportunityRadarResult>;
+  opportunityStatusById?: Record<string, OpportunityBookmarkStatus>;
   opportunitiesLoading?: boolean;
   opportunitiesError?: string | null;
   subView?: 'weekly' | 'overview' | 'opportunities';
@@ -66,7 +69,13 @@ interface PlanViewProps {
     locationHint?: string;
     forceRefresh?: boolean;
   }) => void;
+  onSetOpportunityStatus?: (
+    opportunityId: string,
+    status: OpportunityBookmarkStatus
+  ) => void;
   onAskOpportunityPrep?: (opportunity: OpportunityItem) => void;
+  fullState?: StudentState;
+  onRestoreState?: (restored: StudentState) => void;
 }
 
 export function PlanView({
@@ -106,12 +115,16 @@ export function PlanView({
   onOpenExplore,
   onStartQuiz,
   opportunitiesByKey = {},
+  opportunityStatusById = {},
   opportunitiesLoading = false,
   opportunitiesError = null,
   subView: controlledSubView,
   onSubViewChange,
   onLoadOpportunities,
+  onSetOpportunityStatus,
   onAskOpportunityPrep,
+  fullState,
+  onRestoreState,
 }: PlanViewProps) {
   const [uncontrolledSubView, setUncontrolledSubView] = useState<
     'weekly' | 'overview' | 'opportunities'
@@ -241,6 +254,8 @@ export function PlanView({
           adaptError={adaptError}
           isChatLoading={isChatLoading}
           chatError={chatError}
+          fullState={fullState}
+          onRestoreState={onRestoreState}
           onSelectWeek={onSelectWeek}
           onToggleTask={onToggleTask}
           onToggleHonestMode={onToggleHonestMode}
@@ -270,10 +285,12 @@ export function PlanView({
           careerTitle={chosenPath.title}
           chosenPath={chosenPath}
           opportunitiesByKey={opportunitiesByKey}
+          opportunityStatusById={opportunityStatusById}
           isLoading={opportunitiesLoading}
           error={opportunitiesError}
           isDemoSample={isSampleResult}
           onLoadOpportunities={onLoadOpportunities}
+          onSetOpportunityStatus={onSetOpportunityStatus}
           onAskPrep={onAskOpportunityPrep}
         />
       ) : null}

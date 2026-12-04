@@ -4,7 +4,7 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type TtlLruCache } from '../cache.ts';
+import { canonicalizePayload, type AsyncCache } from '../cache.ts';
 import type { GeminiAttemptLog, GeminiClientFactory } from '../gemini.ts';
 import { getClientIp } from '../middleware/security.ts';
 import { formatFocusedSnapshot } from '../prompts.ts';
@@ -21,7 +21,7 @@ import {
 
 export interface RoadmapRouterDeps {
   getClient: GeminiClientFactory;
-  cache: TtlLruCache<unknown>;
+  cache: AsyncCache<unknown>;
   limiter: RequestHandler;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
@@ -54,7 +54,7 @@ async function handleWeekStream(
     weekOneContext,
   })}`;
 
-  const cachedWeek = deps.cache.get(cacheKey);
+  const cachedWeek = await deps.cache.get(cacheKey);
   if (cachedWeek) {
     sse.sendEvent(
       'week',
@@ -80,7 +80,7 @@ async function handleWeekStream(
       debugLogs,
       includeDebug,
     });
-    deps.cache.set(cacheKey, finalWeek);
+    await deps.cache.set(cacheKey, finalWeek);
     sse.sendEvent(
       'week',
       includeDebug ? { week: finalWeek, debugLogs } : { week: finalWeek }
@@ -107,7 +107,7 @@ async function handleSingleWeek(
       weekNumber,
       weekOneContext,
     })}`;
-    const cached = deps.cache.get(cacheKey);
+    const cached = await deps.cache.get(cacheKey);
     if (cached) {
       res.json(
         includeDebug
@@ -127,7 +127,7 @@ async function handleSingleWeek(
       retryDelaysMs: deps.retryDelaysMs,
       debugLogs,
     });
-    deps.cache.set(cacheKey, week);
+    await deps.cache.set(cacheKey, week);
     res.json(
       includeDebug
         ? { week, cached: false, debugLogs }
@@ -162,7 +162,7 @@ async function handleBatchWeeks(
       answers,
       path: canonicalPath,
     })}`;
-    const cachedBatch = deps.cache.get(batchCacheKey);
+    const cachedBatch = await deps.cache.get(batchCacheKey);
     if (Array.isArray(cachedBatch) && cachedBatch.length > 0) {
       res.json(
         includeDebug
@@ -203,7 +203,7 @@ async function handleBatchWeeks(
     );
 
     const weeks = [week1, ...rest].sort((a, b) => a.weekNumber - b.weekNumber);
-    deps.cache.set(batchCacheKey, weeks);
+    await deps.cache.set(batchCacheKey, weeks);
     res.json(
       includeDebug
         ? { weeks, cached: false, debugLogs }

@@ -172,6 +172,8 @@ export type OpportunityCategory =
 export type OpportunityReadiness =
   'Apply now' | 'Ready after Week 2' | 'Build portfolio first';
 
+export type OpportunityBookmarkStatus = 'saved' | 'applied';
+
 export interface OpportunitySourceLink {
   title: string;
   url: string;
@@ -236,4 +238,6 @@ export interface StudentState {
   triedTasks: TriedTaskEntry[];
   skillStatusByCareer: Record<string, Record<string, SkillStatus>>;
   opportunitiesByKey: Record<string, OpportunityRadarResult>;
+  savedOpportunityIds: string[];
+  opportunityStatusById: Record<string, OpportunityBookmarkStatus>;
 }

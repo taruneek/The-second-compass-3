@@ -19,6 +19,7 @@ import {
 import type {
   AppStage,
   CareerPathSuggestion,
+  OpportunityBookmarkStatus,
   OpportunityItem,
   QuestionKey,
   RoadmapWeek,
@@ -394,6 +395,60 @@ export function useCompassApp() {
     tryItActions,
   ]);
 
+  const handleRestoreBackupState = useCallback(
+    (restored: StudentState) => {
+      if (saveTimerRef.current !== null) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      dirtyRef.current = false;
+      saveStudentState(restored);
+
+      pathActions.resetSuggestState();
+      roadmapActions.resetRoadmapTransientState();
+      agentActions.resetAgentTransientState();
+      doubtActions.resetDoubtTransientState();
+      exploreActions.resetExploreTransientState();
+      tryItActions.resetTryItTransientState();
+      opportunitiesActions.resetOpportunitiesTransientState();
+      setAskDrawerOpen(false);
+      setState(restored);
+    },
+    [
+      agentActions,
+      doubtActions,
+      exploreActions,
+      opportunitiesActions,
+      pathActions,
+      roadmapActions,
+      tryItActions,
+    ]
+  );
+
+  const handleToggleOpportunityStatus = useCallback(
+    (opportunityId: string, nextStatus: OpportunityBookmarkStatus) => {
+      const cleanId = sanitizeText(opportunityId, 70);
+      if (!cleanId) {
+        return;
+      }
+      setState((prev) => {
+        const current = prev.opportunityStatusById[cleanId];
+        const nextMap = { ...prev.opportunityStatusById };
+        if (current === nextStatus) {
+          delete nextMap[cleanId];
+        } else {
+          nextMap[cleanId] = nextStatus;
+        }
+        return {
+          ...prev,
+          opportunityStatusById: nextMap,
+          savedOpportunityIds: Object.keys(nextMap),
+        };
+      });
+    },
+    []
+  );
+
   const handleNavigate = useCallback((nextStage: AppStage) => {
     setState((prev) => {
       if (nextStage === 'home' && !hasSavedProgress(prev)) {
@@ -481,12 +536,14 @@ export function useCompassApp() {
     opportunitiesLoading: opportunitiesActions.opportunitiesLoading,
     opportunitiesError: opportunitiesActions.opportunitiesError,
     handleLoadOpportunities: opportunitiesActions.handleLoadOpportunities,
+    handleToggleOpportunityStatus,
     handleAskOpportunityPrep: (opportunity: OpportunityItem) => {
       setAskDrawerOpen(true);
       void agentActions.handleSendChat(
         `How should a first-year student prepare for "${opportunity.title}" (${opportunity.category})? Give me a realistic 3-step prep plan.`
       );
     },
+    handleRestoreBackupState,
     handleRetakeQuiz,
     handleConfirmStartOver,
     handleNavigate,

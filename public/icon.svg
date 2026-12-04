@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#0F766E" />
+  <circle cx="256" cy="256" r="168" stroke="#F4F6F5" stroke-opacity="0.28" stroke-width="10" />
+  <circle cx="256" cy="256" r="134" stroke="#F4F6F5" stroke-opacity="0.45" stroke-width="6" stroke-dasharray="14 14" />
+  <path d="M256 64V94M256 418V448M64 256H94M418 256H448" stroke="#F4F6F5" stroke-width="12" stroke-linecap="round" />
+  <g transform="rotate(28 256 256)">
+    <polygon points="256,120 294,256 256,238 218,256" fill="#F4F6F5" />
+    <polygon points="256,392 294,256 256,274 218,256" fill="#B8DCD8" fill-opacity="0.6" />
+  </g>
+  <circle cx="256" cy="256" r="18" fill="#F4F6F5" />
+  <circle cx="256" cy="256" r="7" fill="#0F766E" />
+</svg>

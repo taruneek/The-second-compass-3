@@ -4,7 +4,7 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type TtlLruCache } from '../cache.ts';
+import { canonicalizePayload, type AsyncCache } from '../cache.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -35,7 +35,7 @@ import {
 
 export interface ExploreRouterDeps {
   getClient: GeminiClientFactory;
-  cache: TtlLruCache<unknown>;
+  cache: AsyncCache<unknown>;
   limiter: RequestHandler;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
@@ -116,7 +116,7 @@ export function createExploreRouter(deps: ExploreRouterDeps): Router {
           validateExploreCareerBody(req.body);
 
         const cacheKey = `explore:${canonicalizePayload({ careerId, careerTitle })}`;
-        const cached = deps.cache.get(cacheKey) as
+        const cached = (await deps.cache.get(cacheKey)) as
           ExploredCareerDetails | undefined;
         if (cached) {
           res.json(
@@ -170,7 +170,7 @@ export function createExploreRouter(deps: ExploreRouterDeps): Router {
         }
 
         const career = normalizeExploredCareer(parsed, careerId, careerTitle);
-        deps.cache.set(cacheKey, career);
+        await deps.cache.set(cacheKey, career);
 
         res.json(
           includeDebug

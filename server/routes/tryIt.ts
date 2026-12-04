@@ -4,7 +4,7 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type TtlLruCache } from '../cache.ts';
+import { canonicalizePayload, type AsyncCache } from '../cache.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -34,7 +34,7 @@ import {
 
 export interface TryItRouterDeps {
   getClient: GeminiClientFactory;
-  cache: TtlLruCache<unknown>;
+  cache: AsyncCache<unknown>;
   limiter: RequestHandler;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
@@ -83,7 +83,8 @@ export function createTryItRouter(deps: TryItRouterDeps): Router {
         );
 
         const cacheKey = `try-it:${canonicalizePayload({ careerId, careerTitle })}`;
-        const cached = deps.cache.get(cacheKey) as TryItTaskPayload | undefined;
+        const cached = (await deps.cache.get(cacheKey)) as
+          TryItTaskPayload | undefined;
         if (cached) {
           res.json(
             includeDebug
@@ -136,7 +137,7 @@ export function createTryItRouter(deps: TryItRouterDeps): Router {
         }
 
         const task = normalizeTryItTask(parsed, careerId, careerTitle);
-        deps.cache.set(cacheKey, task);
+        await deps.cache.set(cacheKey, task);
 
         res.json(
           includeDebug

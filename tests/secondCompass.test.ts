@@ -48,14 +48,18 @@ import {
 import {
   clearStudentState,
   createInitialState,
+  hasSavedProgress,
   loadStudentState,
+  parseBackupStudentState,
   saveStudentState,
+  serializeStudentStateBackup,
   type StorageLike,
 } from '../src/services/storage.ts';
 import {
   applyAdaptedWeek,
   buildCompassSummaryText,
   buildStudyLogMarkdown,
+  buildWeeklyScheduleIcs,
   deriveStudentStrengths,
   getOverallRoadmapStats,
   getWeekCompletionStats,
@@ -1169,4 +1173,152 @@ test('loadStudentState sanitizes malformed doubts, triedTasks, roadmapsByPathId,
   assert.equal(hydrated.skillStatusByCareer['p1'].Flexbox, 'have');
   assert.equal(hydrated.skillStatusByCareer['p1'].Grid, undefined);
   assert.equal(hydrated.skillStatusByCareer['badEntry'], undefined);
+});
+
+test('serializeStudentStateBackup and parseBackupStudentState round-trip state, sanitize untrusted fields, and reject invalid files', () => {
+  const initial = createInitialState();
+  initial.stage = 'plan';
+  initial.answers = DEMO_STUDENT_ANSWERS;
+  initial.suggestedPaths = SAMPLE_CAREER_PATHS;
+  initial.chosenPathId = SAMPLE_CAREER_PATHS[0].id;
+  initial.roadmap = getSampleRoadmapForPath(SAMPLE_CAREER_PATHS[0].id);
+  initial.savedOpportunityIds = ['mlh-weekend'];
+  initial.opportunityStatusById = { 'mlh-weekend': 'applied' };
+
+  const jsonBackup = serializeStudentStateBackup(initial);
+  const restored = parseBackupStudentState(jsonBackup);
+  assert.equal(restored.error, null);
+  assert.ok(restored.state);
+  assert.equal(restored.state?.stage, 'plan');
+  assert.equal(restored.state?.chosenPathId, SAMPLE_CAREER_PATHS[0].id);
+  assert.equal(restored.state?.roadmap.length, 4);
+  assert.deepEqual(restored.state?.savedOpportunityIds, ['mlh-weekend']);
+  assert.deepEqual(restored.state?.opportunityStatusById, {
+    'mlh-weekend': 'applied',
+  });
+
+  // Malicious fields inside backup JSON get sanitized via loadStudentState
+  const dirtyBackup = JSON.stringify({
+    app: 'second-compass',
+    state: {
+      stage: 'plan',
+      suggestedPaths: [
+        {
+          id: 'p1',
+          title: '<script>alert(1)</script>Creative Coder',
+          whyItFitsYou: 'Visual work fits you.',
+        },
+      ],
+      chosenPathId: 'p1',
+      roadmap: [
+        {
+          weekNumber: 1,
+          theme: '<b>Week 1</b>',
+          skills: [{ name: 'JS', resourceUrl: 'javascript:alert(1)' }],
+          project: { title: 'Sketch' },
+          tasks: [{ label: 'Run demo', done: true }],
+        },
+      ],
+      opportunityStatusById: {
+        'opp-1': 'saved',
+        'opp-bad': 'hacked',
+      },
+    },
+  });
+  const dirtyRestored = parseBackupStudentState(dirtyBackup);
+  assert.equal(dirtyRestored.error, null);
+  assert.equal(
+    dirtyRestored.state?.suggestedPaths[0].title,
+    'alert(1)Creative Coder'
+  );
+  assert.equal(
+    dirtyRestored.state?.roadmap[0].skills[0].resourceUrl,
+    'https://roadmap.sh'
+  );
+  assert.deepEqual(dirtyRestored.state?.opportunityStatusById, {
+    'opp-1': 'saved',
+  });
+
+  // Invalid / unrecognized backup files are rejected with clear messages
+  assert.match(
+    parseBackupStudentState('').error ?? '',
+    /Backup file is empty|Selected backup file is empty/i
+  );
+  assert.match(
+    parseBackupStudentState('{not json').error ?? '',
+    /not valid Second Compass JSON/i
+  );
+  assert.match(
+    parseBackupStudentState(JSON.stringify({ app: 'other-app', stage: 'plan' }))
+      .error ?? '',
+    /not a Second Compass backup/i
+  );
+  assert.match(
+    parseBackupStudentState(JSON.stringify({ unrelated: true })).error ?? '',
+    /does not contain Second Compass progress/i
+  );
+});
+
+test('loadStudentState and hasSavedProgress sanitize and track opportunity bookmarks safely', () => {
+  const mem = createMemoryStorage();
+  mem.setItem(
+    'second_compass_state_v1',
+    JSON.stringify({
+      stage: 'welcome',
+      savedOpportunityIds: ['<b>opp-a</b>', 'opp-a', '', 'opp-b'],
+      opportunityStatusById: {
+        'opp-a': 'applied',
+        'opp-c': 'invalid-status',
+      },
+    })
+  );
+
+  const hydrated = loadStudentState(mem);
+  assert.equal(hasSavedProgress(hydrated), true);
+  assert.equal(hydrated.stage, 'home');
+  assert.equal(hydrated.opportunityStatusById['opp-a'], 'applied');
+  assert.equal(hydrated.opportunityStatusById['opp-b'], 'saved');
+  assert.equal(hydrated.opportunityStatusById['opp-c'], undefined);
+  assert.deepEqual(
+    [...hydrated.savedOpportunityIds].sort(),
+    ['opp-a', 'opp-b'].sort()
+  );
+});
+
+test('buildWeeklyScheduleIcs outputs valid RFC 5545 VCALENDAR with escaped text and task events', () => {
+  const chosenPath = SAMPLE_CAREER_PATHS[0];
+  const week = {
+    ...getSampleRoadmapForPath(chosenPath.id)[0],
+    theme: 'Design, Layout; Grid\nBasics',
+    tasks: [
+      {
+        id: 't-1',
+        label: 'Build header, nav; footer',
+        estimatedTime: '1.5h',
+        done: false,
+      },
+      {
+        id: 't-2',
+        label: 'Ship prototype',
+        estimatedTime: '45m',
+        done: true,
+      },
+    ],
+  };
+
+  const ics = buildWeeklyScheduleIcs({
+    chosenPath,
+    week,
+    startDate: new Date('2026-09-01T10:00:00.000Z'),
+  });
+
+  assert.match(ics, /^BEGIN:VCALENDAR\r\n/);
+  assert.match(ics, /\r\nVERSION:2\.0\r\n/);
+  assert.equal((ics.match(/BEGIN:VEVENT\r\n/g) ?? []).length, 2);
+  assert.equal((ics.match(/END:VEVENT\r\n/g) ?? []).length, 2);
+  assert.match(ics, /SUMMARY:\[Week 1\] Build header\\, nav\\; footer\r\n/);
+  assert.match(ics, /DTSTART:\d{8}T180000\r\n/);
+  assert.match(ics, /DTEND:\d{8}T193000\r\n/);
+  assert.match(ics, /DTEND:\d{8}T184500\r\n/);
+  assert.match(ics, /\r\nEND:VCALENDAR\r\n$/);
 });

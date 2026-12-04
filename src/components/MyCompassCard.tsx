@@ -1,10 +1,16 @@
-import { Check, Copy, Download, Maximize2, X } from 'lucide-react';
-import { useCallback, useRef, useState } from 'react';
+import { Check, Copy, Download, Maximize2, Upload, X } from 'lucide-react';
+import { type ChangeEvent, useCallback, useRef, useState } from 'react';
+import {
+  createInitialState,
+  parseBackupStudentState,
+  serializeStudentStateBackup,
+} from '../services/storage';
 import type {
   CareerPathSuggestion,
   DiscoverAnswers,
   DoubtEntry,
   RoadmapWeek,
+  StudentState,
 } from '../types/career';
 import {
   buildCompassSummaryText,
@@ -23,6 +29,8 @@ interface MyCompassCardProps {
   activeWeekNumber: number;
   isDemo: boolean;
   isSampleResult: boolean;
+  fullState?: StudentState;
+  onRestoreState?: (restored: StudentState) => void;
 }
 
 export function MyCompassCard({
@@ -34,11 +42,17 @@ export function MyCompassCard({
   activeWeekNumber,
   isDemo,
   isSampleResult,
+  fullState,
+  onRestoreState,
 }: MyCompassCardProps) {
   const [copied, setCopied] = useState(false);
   const [exported, setExported] = useState(false);
+  const [backupSaved, setBackupSaved] = useState(false);
+  const [backupRestored, setBackupRestored] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
 
   const closeExpanded = useCallback(() => {
     setExpanded(false);
@@ -77,6 +91,17 @@ export function MyCompassCard({
     }
   };
 
+  const triggerDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const handleExportMarkdown = () => {
     const markdown = buildStudyLogMarkdown({
       answers,
@@ -86,16 +111,54 @@ export function MyCompassCard({
       isSampleResult: isDemo || isSampleResult,
     });
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'second-compass-study-log.md';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    triggerDownload(blob, 'second-compass-study-log.md');
     setExported(true);
     window.setTimeout(() => setExported(false), 2200);
+  };
+
+  const handleSaveBackupJson = () => {
+    const snapshot: StudentState = fullState ?? {
+      ...createInitialState(),
+      stage: 'plan',
+      isDemo,
+      isSampleResult,
+      answers,
+      suggestedPaths: topSuggestedPath ? [topSuggestedPath] : [displayPath],
+      chosenPathId: displayPath.id,
+      roadmap,
+      activeWeekNumber,
+      doubts,
+    };
+    const jsonText = serializeStudentStateBackup(snapshot);
+    const blob = new Blob([jsonText], {
+      type: 'application/json;charset=utf-8',
+    });
+    triggerDownload(blob, 'second-compass-backup.json');
+    setBackupSaved(true);
+    window.setTimeout(() => setBackupSaved(false), 2200);
+  };
+
+  const handleRestoreFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !onRestoreState) {
+      return;
+    }
+
+    setRestoreError(null);
+    try {
+      const text = await file.text();
+      const { state: parsedState, error } = parseBackupStudentState(text);
+      if (!parsedState || error) {
+        setRestoreError(error ?? 'Could not restore that backup file.');
+        return;
+      }
+      onRestoreState(parsedState);
+      setBackupRestored(true);
+      window.setTimeout(() => setBackupRestored(false), 2500);
+    } catch {
+      setRestoreError('Could not read the selected backup file.');
+    }
   };
 
   const renderCardBody = (screenshotMode = false) => (
@@ -146,6 +209,65 @@ export function MyCompassCard({
             </button>
             <button
               type="button"
+              onClick={handleSaveBackupJson}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#DCE2DF] bg-[#FAFBFB] px-3 py-1.5 text-xs font-medium text-[#17211F] transition-colors hover:bg-[#EDF2F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+            >
+              {backupSaved ? (
+                <>
+                  <Check
+                    className="h-3.5 w-3.5 text-[#0F766E]"
+                    aria-hidden="true"
+                  />
+                  <span>Saved .json</span>
+                </>
+              ) : (
+                <>
+                  <Download
+                    className="h-3.5 w-3.5 text-[#4A5954]"
+                    aria-hidden="true"
+                  />
+                  <span>Save Backup (.json)</span>
+                </>
+              )}
+            </button>
+            {onRestoreState && (
+              <>
+                <input
+                  ref={restoreInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  className="hidden"
+                  onChange={handleRestoreFileChange}
+                />
+                <button
+                  type="button"
+                  onClick={() => restoreInputRef.current?.click()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#DCE2DF] bg-[#FAFBFB] px-3 py-1.5 text-xs font-medium text-[#17211F] transition-colors hover:bg-[#EDF2F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+                >
+                  {backupRestored ? (
+                    <>
+                      <Check
+                        className="h-3.5 w-3.5 text-[#0F766E]"
+                        aria-hidden="true"
+                      />
+                      <span>Restored</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload
+                        className="h-3.5 w-3.5 text-[#4A5954]"
+                        aria-hidden="true"
+                      />
+                      <span>Restore Backup (.json)</span>
+                    </>
+                  )}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
               onClick={handleCopySummary}
               aria-label="Copy summary text"
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#DCE2DF] bg-[#FAFBFB] px-3 py-1.5 text-xs font-medium text-[#17211F] transition-colors hover:bg-[#EDF2F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
@@ -179,6 +301,15 @@ export function MyCompassCard({
           </div>
         )}
       </div>
+
+      {!screenshotMode && restoreError && (
+        <p
+          role="alert"
+          className="mt-3 rounded-xl border border-[#E7C8C2] bg-[#FDF5F3] px-3 py-2 text-xs text-[#8C3B31]"
+        >
+          {restoreError}
+        </p>
+      )}
 
       <div className="mt-4">
         <p className="text-xs font-semibold tracking-wide text-[#4A5954]">

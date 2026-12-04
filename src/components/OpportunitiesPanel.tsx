@@ -1,5 +1,7 @@
 import {
+  Bookmark,
   Briefcase,
+  CheckCircle2,
   Code2,
   ExternalLink,
   Globe,
@@ -12,6 +14,7 @@ import { useEffect, useState } from 'react';
 import { buildOpportunityCacheKey } from '../hooks/useOpportunitiesActions';
 import type {
   CareerPathSuggestion,
+  OpportunityBookmarkStatus,
   OpportunityCategory,
   OpportunityItem,
   OpportunityRadarResult,
@@ -24,6 +27,7 @@ interface OpportunitiesPanelProps {
   careerTitle: string;
   chosenPath?: CareerPathSuggestion | null;
   opportunitiesByKey: Record<string, OpportunityRadarResult>;
+  opportunityStatusById?: Record<string, OpportunityBookmarkStatus>;
   isLoading: boolean;
   error: string | null;
   isDemoSample?: boolean;
@@ -35,6 +39,10 @@ interface OpportunitiesPanelProps {
     locationHint?: string;
     forceRefresh?: boolean;
   }) => void;
+  onSetOpportunityStatus?: (
+    opportunityId: string,
+    status: OpportunityBookmarkStatus
+  ) => void;
   onAskPrep?: (opportunity: OpportunityItem) => void;
 }
 
@@ -108,14 +116,17 @@ export function OpportunitiesPanel({
   careerTitle,
   chosenPath = null,
   opportunitiesByKey,
+  opportunityStatusById = {},
   isLoading,
   error,
   isDemoSample = false,
   onLoadOpportunities,
+  onSetOpportunityStatus,
   onAskPrep,
 }: OpportunitiesPanelProps) {
   const [category, setCategory] = useState<OpportunityCategory>('all');
   const [locationHint, setLocationHint] = useState('India / Global Remote');
+  const [trackedOnly, setTrackedOnly] = useState(false);
 
   const cacheKey = buildOpportunityCacheKey(careerKey, category);
   const activeResult = opportunitiesByKey[cacheKey] ?? null;
@@ -152,6 +163,20 @@ export function OpportunitiesPanel({
       forceRefresh: true,
     });
   };
+
+  const trackedCount = activeResult
+    ? activeResult.opportunities.filter((o) =>
+        Boolean(opportunityStatusById[o.id])
+      ).length
+    : 0;
+
+  const displayedOpportunities = activeResult
+    ? trackedOnly
+      ? activeResult.opportunities.filter((o) =>
+          Boolean(opportunityStatusById[o.id])
+        )
+      : activeResult.opportunities
+    : [];
 
   return (
     <section
@@ -220,6 +245,22 @@ export function OpportunitiesPanel({
                 </button>
               );
             })}
+
+            {onSetOpportunityStatus && (trackedCount > 0 || trackedOnly) && (
+              <button
+                type="button"
+                aria-pressed={trackedOnly}
+                onClick={() => setTrackedOnly((v) => !v)}
+                className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:text-sm ${
+                  trackedOnly
+                    ? 'border-[#7C4A15] bg-[#FAF6F0] text-[#7C4A15]'
+                    : 'border-[#DCE2DF] bg-[#FAFBFB] text-[#4A5954] hover:border-[#B6C2BD] hover:text-[#17211F]'
+                }`}
+              >
+                <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Saved &amp; Applied ({trackedCount})</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -284,98 +325,161 @@ export function OpportunitiesPanel({
           <div className="space-y-4">
             {error && <ErrorRetry message={error} onRetry={handleRefresh} />}
 
-            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              {activeResult.opportunities.map((opp) => {
-                const meta = CATEGORY_META[opp.category];
-                const CatIcon = meta.Icon;
-                return (
-                  <article
-                    key={opp.id}
-                    className="card-elevated flex flex-col justify-between rounded-3xl border border-[#DCE2DF] bg-white p-5 sm:p-6"
-                  >
-                    <div>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 text-xs font-semibold">
-                          <CatIcon
-                            className={`h-4 w-4 shrink-0 ${meta.toneClass}`}
-                            aria-hidden="true"
-                          />
-                          <span className={meta.toneClass}>{meta.label}</span>
-                          <span aria-hidden="true" className="text-[#9AA8A3]">
-                            ·
-                          </span>
-                          <span className="font-mono-code font-normal text-[#4A5954]">
-                            {opp.timingOrWindow}
+            {displayedOpportunities.length === 0 ? (
+              <div className="rounded-3xl border border-[#DCE2DF] bg-white p-8 text-center">
+                <p className="text-sm font-medium text-[#17211F]">
+                  No saved or applied opportunities in this tab yet.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTrackedOnly(false)}
+                  className="mt-3 inline-flex min-h-[44px] items-center rounded-xl border border-[#DCE2DF] bg-[#FAFBFB] px-4 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#EDF2F0]"
+                >
+                  Show all opportunities
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {displayedOpportunities.map((opp) => {
+                  const meta = CATEGORY_META[opp.category];
+                  const CatIcon = meta.Icon;
+                  const bookmarkStatus = opportunityStatusById[opp.id];
+                  const isSaved = bookmarkStatus === 'saved';
+                  const isApplied = bookmarkStatus === 'applied';
+
+                  return (
+                    <article
+                      key={opp.id}
+                      className="card-elevated flex flex-col justify-between rounded-3xl border border-[#DCE2DF] bg-white p-5 sm:p-6"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-semibold">
+                            <CatIcon
+                              className={`h-4 w-4 shrink-0 ${meta.toneClass}`}
+                              aria-hidden="true"
+                            />
+                            <span className={meta.toneClass}>{meta.label}</span>
+                            <span aria-hidden="true" className="text-[#9AA8A3]">
+                              ·
+                            </span>
+                            <span className="font-mono-code font-normal text-[#4A5954]">
+                              {opp.timingOrWindow}
+                            </span>
+                          </div>
+
+                          <span
+                            className={`rounded-lg border px-2.5 py-0.5 text-[11px] font-semibold ${READINESS_STYLE[opp.readiness]}`}
+                          >
+                            {opp.readiness}
                           </span>
                         </div>
 
-                        <span
-                          className={`rounded-lg border px-2.5 py-0.5 text-[11px] font-semibold ${READINESS_STYLE[opp.readiness]}`}
-                        >
-                          {opp.readiness}
-                        </span>
-                      </div>
+                        <h3 className="mt-2.5 font-display text-lg font-semibold leading-snug text-[#17211F] sm:text-xl">
+                          {opp.title}
+                        </h3>
+                        <p className="mt-0.5 text-xs font-medium text-[#566661]">
+                          {opp.organizer} · {opp.mode}
+                        </p>
 
-                      <h3 className="mt-2.5 font-display text-lg font-semibold leading-snug text-[#17211F] sm:text-xl">
-                        {opp.title}
-                      </h3>
-                      <p className="mt-0.5 text-xs font-medium text-[#566661]">
-                        {opp.organizer} · {opp.mode}
-                      </p>
+                        <p className="mt-3 text-sm leading-relaxed text-[#1F3532]">
+                          {opp.fitReason}
+                        </p>
 
-                      <p className="mt-3 text-sm leading-relaxed text-[#1F3532]">
-                        {opp.fitReason}
-                      </p>
+                        <div className="mt-3.5 rounded-2xl border border-[#E7E3DC] bg-[#F8F6F2] p-3.5">
+                          <p className="text-xs leading-relaxed text-[#4F4336]">
+                            <strong className="font-semibold text-[#7C4A15]">
+                              First-year reality check:
+                            </strong>{' '}
+                            {opp.honestRealityCheck}
+                          </p>
+                        </div>
 
-                      <div className="mt-3.5 rounded-2xl border border-[#E7E3DC] bg-[#F8F6F2] p-3.5">
-                        <p className="text-xs leading-relaxed text-[#4F4336]">
-                          <strong className="font-semibold text-[#7C4A15]">
-                            First-year reality check:
+                        <p className="mt-3 text-xs leading-relaxed text-[#4A5954] sm:text-sm">
+                          <strong className="font-semibold text-[#17211F]">
+                            First step today:
                           </strong>{' '}
-                          {opp.honestRealityCheck}
+                          {opp.firstStep}
                         </p>
                       </div>
 
-                      <p className="mt-3 text-xs leading-relaxed text-[#4A5954] sm:text-sm">
-                        <strong className="font-semibold text-[#17211F]">
-                          First step today:
-                        </strong>{' '}
-                        {opp.firstStep}
-                      </p>
-                    </div>
-
-                    <div className="mt-5 flex flex-wrap items-center gap-2.5 border-t border-[#EDF1EF] pt-4">
-                      <a
-                        href={opp.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0D5D57] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
-                      >
-                        <span>Open program</span>
-                        <ExternalLink
-                          className="h-3.5 w-3.5"
-                          aria-hidden="true"
-                        />
-                      </a>
-
-                      {onAskPrep && (
-                        <button
-                          type="button"
-                          onClick={() => onAskPrep(opp)}
-                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#DCE2DF] bg-[#FAFBFB] px-4 py-2 text-xs font-semibold text-[#17211F] transition-colors hover:bg-[#EDF2F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+                      <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#EDF1EF] pt-4">
+                        <a
+                          href={opp.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0D5D57] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
                         >
-                          <MessageSquare
-                            className="h-3.5 w-3.5 text-[#0F766E]"
+                          <span>Open program</span>
+                          <ExternalLink
+                            className="h-3.5 w-3.5"
                             aria-hidden="true"
                           />
-                          <span>Ask Agent how to prep</span>
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                        </a>
+
+                        {onSetOpportunityStatus && (
+                          <>
+                            <button
+                              type="button"
+                              aria-pressed={isSaved}
+                              aria-label={`${isSaved ? 'Remove saved' : 'Save'} ${opp.title}`}
+                              onClick={() =>
+                                onSetOpportunityStatus(opp.id, 'saved')
+                              }
+                              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] ${
+                                isSaved
+                                  ? 'border-[#0F766E] bg-[#EDF7F6] text-[#0F766E]'
+                                  : 'border-[#DCE2DF] bg-[#FAFBFB] text-[#17211F] hover:bg-[#EDF2F0]'
+                              }`}
+                            >
+                              <Bookmark
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>{isSaved ? 'Saved' : 'Save'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-pressed={isApplied}
+                              aria-label={`${isApplied ? 'Unmark applied' : 'Mark applied'} for ${opp.title}`}
+                              onClick={() =>
+                                onSetOpportunityStatus(opp.id, 'applied')
+                              }
+                              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] ${
+                                isApplied
+                                  ? 'border-[#7C4A15] bg-[#FAF6F0] text-[#7C4A15]'
+                                  : 'border-[#DCE2DF] bg-[#FAFBFB] text-[#17211F] hover:bg-[#EDF2F0]'
+                              }`}
+                            >
+                              <CheckCircle2
+                                className="h-3.5 w-3.5"
+                                aria-hidden="true"
+                              />
+                              <span>{isApplied ? 'Applied' : 'Applied'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        {onAskPrep && (
+                          <button
+                            type="button"
+                            onClick={() => onAskPrep(opp)}
+                            className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#DCE2DF] bg-[#FAFBFB] px-4 py-2 text-xs font-semibold text-[#17211F] transition-colors hover:bg-[#EDF2F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+                          >
+                            <MessageSquare
+                              className="h-3.5 w-3.5 text-[#0F766E]"
+                              aria-hidden="true"
+                            />
+                            <span>Ask Agent how to prep</span>
+                          </button>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
 
             {activeResult.verifiedSources.length > 0 && (
               <div className="rounded-2xl border border-[#DCE2DF] bg-white p-4 sm:p-5">
