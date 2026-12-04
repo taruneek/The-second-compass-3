@@ -70,7 +70,51 @@ const PORTAL_FALLBACK_BY_CATEGORY: Record<
   competition: 'https://www.sih.gov.in/',
 };
 
-function sanitizeOpportunityHttpsUrl(raw: unknown, fallback = ''): string {
+const CURATED_OPPORTUNITY_DOMAINS: readonly string[] = [
+  'devfolio.co',
+  'mlh.io',
+  'majorleaguehacking.com',
+  'unstop.com',
+  'internshala.com',
+  'summerofcode.withgoogle.com',
+  'gssoc.girlscript.tech',
+  'girlscript.tech',
+  'sih.gov.in',
+  'kaggle.com',
+  'github.com',
+  'hackerearth.com',
+  'hackerrank.com',
+  'leetcode.com',
+  'codechef.com',
+  'codeforces.com',
+  'devpost.com',
+  'dorahacks.io',
+  'ethglobal.com',
+  'outreachy.org',
+  'linuxfoundation.org',
+  'cncf.io',
+  'buildspace.so',
+  'wellfound.com',
+  'aicte-india.org',
+  'mygov.in',
+  'hackclub.com',
+  'encode.club',
+];
+
+function isHostnameInAllowlist(
+  hostname: string,
+  allowlist: Iterable<string>
+): boolean {
+  const lower = hostname.toLowerCase();
+  for (const domain of allowlist) {
+    if (lower === domain || lower.endsWith(`.${domain}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function sanitizeHttpsUrl(raw: unknown, fallback = ''): string {
   const cleaned = sanitizeText(raw, 360);
   if (!cleaned) {
     return fallback;
@@ -81,6 +125,30 @@ function sanitizeOpportunityHttpsUrl(raw: unknown, fallback = ''): string {
       return fallback;
     }
     return parsed.toString();
+  } catch {
+    return fallback;
+  }
+}
+
+function sanitizeOpportunityHttpsUrl(
+  raw: unknown,
+  fallback: string,
+  groundedHosts: Set<string>
+): string {
+  const validHttps = sanitizeHttpsUrl(raw, '');
+  if (!validHttps) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(validHttps);
+    const hostname = parsed.hostname.toLowerCase();
+    if (
+      isHostnameInAllowlist(hostname, groundedHosts) ||
+      isHostnameInAllowlist(hostname, CURATED_OPPORTUNITY_DOMAINS)
+    ) {
+      return validHttps;
+    }
+    return fallback;
   } catch {
     return fallback;
   }
@@ -97,7 +165,7 @@ function extractVerifiedSources(
   const seen = new Set<string>();
   const out: OpportunitySourceLink[] = [];
   for (const chunk of chunks) {
-    const url = sanitizeOpportunityHttpsUrl(chunk?.web?.uri, '');
+    const url = sanitizeHttpsUrl(chunk?.web?.uri, '');
     if (!url || seen.has(url)) {
       continue;
     }
@@ -184,6 +252,14 @@ function normalizeOpportunitiesResult(
 ): OpportunityRadarResult {
   const rawList = Array.isArray(raw.opportunities) ? raw.opportunities : [];
   const usedLiveSearch = params.verifiedSources.length > 0;
+  const groundedHosts = new Set<string>();
+  for (const src of params.verifiedSources) {
+    try {
+      groundedHosts.add(new URL(src.url).hostname.toLowerCase());
+    } catch {
+      // Ignore malformed verified source URL
+    }
+  }
 
   const opportunities: OpportunityItem[] = rawList
     .slice(0, 6)
@@ -200,7 +276,11 @@ function normalizeOpportunitiesResult(
       const fallbackUrl =
         params.verifiedSources[idx]?.url ||
         PORTAL_FALLBACK_BY_CATEGORY[category];
-      const url = sanitizeOpportunityHttpsUrl(rec.url, fallbackUrl);
+      const url = sanitizeOpportunityHttpsUrl(
+        rec.url,
+        fallbackUrl,
+        groundedHosts
+      );
 
       return {
         id: sanitizeText(rec.id, 70) || `opp-${category}-${idx + 1}`,
@@ -263,7 +343,11 @@ export function createOpportunitiesRouter(
         if (!parsed.forceRefresh) {
           const cached = await deps.cache.get(cacheKey);
           if (cached) {
-            res.json({ result: cached, cached: true, debugLogs: [] });
+            res.json({
+              result: cached,
+              cached: true,
+              ...(includeDebug ? { debugLogs: [] } : {}),
+            });
             return;
           }
         }
@@ -357,7 +441,7 @@ export function createOpportunitiesRouter(
         await deps.cache.set(cacheKey, normalized);
         res.json({
           result: normalized,
-          debugLogs: includeDebug ? attemptLogs : undefined,
+          ...(includeDebug ? { debugLogs: attemptLogs } : {}),
         });
       } catch (err: unknown) {
         if (err instanceof RequestValidationError) {

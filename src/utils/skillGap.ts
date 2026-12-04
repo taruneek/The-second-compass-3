@@ -143,10 +143,12 @@ export function addSkillPracticeTaskToWeek(
     return { roadmap, added: false };
   }
 
+  let wasAdded = false;
   const nextRoadmap = roadmap.map((w) => {
     if (w.weekNumber !== weekNumber) {
       return w;
     }
+    wasAdded = true;
     return {
       ...w,
       tasks: [
@@ -161,5 +163,5 @@ export function addSkillPracticeTaskToWeek(
     };
   });
 
-  return { roadmap: nextRoadmap, added: true };
+  return { roadmap: nextRoadmap, added: wasAdded };
 }

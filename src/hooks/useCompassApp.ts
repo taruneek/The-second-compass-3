@@ -235,7 +235,7 @@ export function useCompassApp() {
       };
     }
 
-    setState({
+    const demoState: StudentState = {
       ...createInitialState(),
       stage: 'suggest',
       isDemo: true,
@@ -248,7 +248,9 @@ export function useCompassApp() {
       roadmapsByPathId: preCachedRoadmaps,
       roadmap: defaultWeeks,
       activeWeekNumber: 1,
-    });
+    };
+    latestStateRef.current = demoState;
+    setState(demoState);
   }, [
     agentActions,
     doubtActions,
@@ -314,48 +316,63 @@ export function useCompassApp() {
     [chosenPath]
   );
 
-  const handleAddSkillToWeek = useCallback(
-    (skill: string): boolean => {
-      const check = addSkillPracticeTaskToWeek(
-        state.roadmap,
-        state.activeWeekNumber,
+  const handleAddSkillToWeek = useCallback((skill: string): boolean => {
+    const current = latestStateRef.current;
+    const check = addSkillPracticeTaskToWeek(
+      current.roadmap,
+      current.activeWeekNumber,
+      skill
+    );
+    if (!check.added) {
+      return false;
+    }
+
+    const hash = computeAnswersHash(current.answers);
+    const personalisedOnly = check.roadmap.filter((w) => !w.isStarter);
+    latestStateRef.current = {
+      ...current,
+      roadmap: check.roadmap,
+      roadmapsByPathId:
+        current.chosenPathId && personalisedOnly.length > 0
+          ? {
+              ...current.roadmapsByPathId,
+              [current.chosenPathId]: {
+                answersHash: hash,
+                weeks: personalisedOnly,
+              },
+            }
+          : current.roadmapsByPathId,
+    };
+
+    setState((prev) => {
+      const res = addSkillPracticeTaskToWeek(
+        prev.roadmap,
+        prev.activeWeekNumber,
         skill
       );
-      if (!check.added) {
-        return false;
+      if (!res.added) {
+        return prev;
       }
+      const prevHash = computeAnswersHash(prev.answers);
+      const prevPersonalisedOnly = res.roadmap.filter((w) => !w.isStarter);
+      return {
+        ...prev,
+        roadmap: res.roadmap,
+        roadmapsByPathId:
+          prev.chosenPathId && prevPersonalisedOnly.length > 0
+            ? {
+                ...prev.roadmapsByPathId,
+                [prev.chosenPathId]: {
+                  answersHash: prevHash,
+                  weeks: prevPersonalisedOnly,
+                },
+              }
+            : prev.roadmapsByPathId,
+      };
+    });
 
-      setState((prev) => {
-        const res = addSkillPracticeTaskToWeek(
-          prev.roadmap,
-          prev.activeWeekNumber,
-          skill
-        );
-        if (!res.added) {
-          return prev;
-        }
-        const hash = computeAnswersHash(prev.answers);
-        const personalisedOnly = res.roadmap.filter((w) => !w.isStarter);
-        return {
-          ...prev,
-          roadmap: res.roadmap,
-          roadmapsByPathId:
-            prev.chosenPathId && personalisedOnly.length > 0
-              ? {
-                  ...prev.roadmapsByPathId,
-                  [prev.chosenPathId]: {
-                    answersHash: hash,
-                    weeks: personalisedOnly,
-                  },
-                }
-              : prev.roadmapsByPathId,
-        };
-      });
-
-      return true;
-    },
-    [state.activeWeekNumber, state.roadmap]
-  );
+    return true;
+  }, []);
 
   const handleRetakeQuiz = useCallback(() => {
     setState((prev) => ({
@@ -383,7 +400,9 @@ export function useCompassApp() {
     tryItActions.resetTryItTransientState();
     opportunitiesActions.resetOpportunitiesTransientState();
     setAskDrawerOpen(false);
-    setState(createInitialState());
+    const resetState = createInitialState();
+    latestStateRef.current = resetState;
+    setState(resetState);
     setStartOverOpen(false);
   }, [
     agentActions,
@@ -412,6 +431,7 @@ export function useCompassApp() {
       tryItActions.resetTryItTransientState();
       opportunitiesActions.resetOpportunitiesTransientState();
       setAskDrawerOpen(false);
+      latestStateRef.current = restored;
       setState(restored);
     },
     [

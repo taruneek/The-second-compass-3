@@ -1453,3 +1453,139 @@ test('NODE_ENV=production node server.ts starts cleanly, serves /api/healthz, an
     }
   }
 });
+
+test('POST /api/find-opportunities in production omits debugLogs on live & cached hits, preserves grounded/curated URLs, and rejects unverified https URLs', async () => {
+  const cache = new TtlLruCache<unknown>({ maxEntries: 10, ttlMs: 60_000 });
+  const app = createApp({
+    isDev: false,
+    requireOrigin: false,
+    cache,
+    retryDelaysMs: [1],
+    getClient: () => ({
+      models: {
+        generateContent: (async () =>
+          ({
+            text: JSON.stringify({
+              summaryNote: 'Balanced first-year opportunities.',
+              opportunities: [
+                {
+                  id: 'uni-hack',
+                  title: 'Verified University Hackathon',
+                  organizer: 'Campus Tech',
+                  category: 'hackathon',
+                  timingOrWindow: 'This Weekend',
+                  mode: 'Online',
+                  fitReason: 'Great beginner project sprint.',
+                  readiness: 'Apply now',
+                  firstStep: 'Register online.',
+                  honestRealityCheck: 'Strong starter weekend build.',
+                  url: 'https://events.verified-uni.edu/register',
+                },
+                {
+                  id: 'unstop-intern',
+                  title: 'Unstop Freshman Tech Track',
+                  organizer: 'Unstop',
+                  category: 'internship',
+                  timingOrWindow: 'Rolling',
+                  mode: 'Remote',
+                  fitReason: 'First-year friendly track.',
+                  readiness: 'Ready after Week 2',
+                  firstStep: 'Bookmark portal.',
+                  honestRealityCheck: 'Competitive, treat as practice.',
+                  url: 'https://unstop.com/internships/freshman',
+                },
+                {
+                  id: 'unverified-intern',
+                  title: 'Suspicious Random Blog Internship',
+                  organizer: 'Unknown Blog',
+                  category: 'internship',
+                  timingOrWindow: 'Now',
+                  mode: 'Remote',
+                  fitReason: 'Matches frontend basics.',
+                  readiness: 'Apply now',
+                  firstStep: 'Check official site.',
+                  honestRealityCheck: 'Verify domain carefully.',
+                  url: 'https://unverified-random-blog.example/apply',
+                },
+              ],
+            }),
+            candidates: [
+              {
+                groundingMetadata: {
+                  groundingChunks: [
+                    {
+                      web: {
+                        uri: 'https://events.verified-uni.edu/hackathon',
+                        title: 'Verified Uni Hackathon',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }) as never) as GeminiLikeClient['models']['generateContent'],
+        generateContentStream: (async () => {
+          throw new Error('Unused');
+        }) as GeminiLikeClient['models']['generateContentStream'],
+      },
+    }),
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    const payload = {
+      chosenPath: SAMPLE_CAREER_PATHS[0],
+      answers: DEMO_STUDENT_ANSWERS,
+      category: 'all',
+      roadmapSkills: ['HTML', 'CSS'],
+    };
+
+    const liveRes = await fetch(`${baseUrl}/api/find-opportunities`, {
+      method: 'POST',
+      headers: VALID_HEADERS,
+      body: JSON.stringify(payload),
+    });
+    assert.equal(liveRes.status, 200);
+    const liveJson = (await liveRes.json()) as {
+      result: {
+        opportunities: Array<{ url: string }>;
+      };
+      debugLogs?: unknown;
+    };
+    assert.equal('debugLogs' in liveJson, false);
+    assert.equal(
+      liveJson.result.opportunities[0].url,
+      'https://events.verified-uni.edu/register'
+    );
+    assert.equal(
+      liveJson.result.opportunities[1].url,
+      'https://unstop.com/internships/freshman'
+    );
+    // Unverified https:// domain falls back to curated category portal URL
+    assert.equal(
+      liveJson.result.opportunities[2].url,
+      'https://unstop.com/internships'
+    );
+
+    const cachedRes = await fetch(`${baseUrl}/api/find-opportunities`, {
+      method: 'POST',
+      headers: VALID_HEADERS,
+      body: JSON.stringify(payload),
+    });
+    assert.equal(cachedRes.status, 200);
+    const cachedJson = (await cachedRes.json()) as {
+      cached?: boolean;
+      debugLogs?: unknown;
+    };
+    assert.equal(cachedJson.cached, true);
+    assert.equal('debugLogs' in cachedJson, false);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve()))
+    );
+  }
+});

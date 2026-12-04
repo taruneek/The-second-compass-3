@@ -1883,3 +1883,41 @@ test('App footer About & Privacy button opens modal, passes axe audit, and resto
   appRes.unmount();
   cleanup();
 });
+
+test('useCompassApp handleAddSkillToWeek prevents duplicate tasks when called twice in the same act tick', () => {
+  dom.window.localStorage.clear();
+  let hookApi: ReturnType<typeof useCompassApp> | null = null;
+  function HookHarness() {
+    const api = useCompassApp();
+    hookApi = api;
+    return React.createElement('div', null, String(api.state.roadmap.length));
+  }
+
+  const { unmount } = render(React.createElement(HookHarness));
+  act(() => {
+    hookApi!.handleTryDemo();
+  });
+
+  const initialCount = hookApi!.state.roadmap[0].tasks.length;
+  let firstCall = false;
+  let secondCall = true;
+  act(() => {
+    firstCall = hookApi!.handleAddSkillToWeek('TypeScript interfaces');
+    secondCall = hookApi!.handleAddSkillToWeek('TypeScript interfaces');
+  });
+
+  assert.equal(firstCall, true);
+  assert.equal(secondCall, false);
+  assert.equal(hookApi!.state.roadmap[0].tasks.length, initialCount + 1);
+
+  // Confirm reset syncs latestStateRef immediately so adding after reset returns false (no roadmap)
+  let afterReset = true;
+  act(() => {
+    hookApi!.handleConfirmStartOver();
+    afterReset = hookApi!.handleAddSkillToWeek('TypeScript interfaces');
+  });
+  assert.equal(afterReset, false);
+
+  unmount();
+  cleanup();
+});

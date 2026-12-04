@@ -26,7 +26,7 @@ export function Header({
   const tapTimerRef = useRef<number | null>(null);
 
   const handleLogoClick = () => {
-    if (import.meta.env?.DEV) {
+    if (import.meta.env && import.meta.env.DEV) {
       tapCountRef.current += 1;
       if (tapTimerRef.current !== null) {
         window.clearTimeout(tapTimerRef.current);

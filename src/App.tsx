@@ -38,12 +38,14 @@ const CareerAgentDashboard = lazy(() =>
 const AskHubView = lazy(() =>
   import('./components/AskHubView').then((m) => ({ default: m.AskHubView }))
 );
-const IS_DEV = Boolean(import.meta.env?.DEV);
-const DebugPanel = IS_DEV
-  ? lazy(() =>
-      import('./components/DebugPanel').then((m) => ({ default: m.DebugPanel }))
-    )
-  : null;
+const DebugPanel =
+  import.meta.env && import.meta.env.DEV
+    ? lazy(() =>
+        import('./components/DebugPanel').then((m) => ({
+          default: m.DebugPanel,
+        }))
+      )
+    : null;
 
 const STAGE_TITLES: Record<AppStage, string> = {
   welcome: 'Second Compass — Career Companion for Engineering Students',
@@ -306,7 +308,7 @@ export default function App() {
           onTryDemo={handleTryDemo}
           onRequestStartOver={() => setStartOverOpen(true)}
           onOpenDebugPanel={() => {
-            if (IS_DEV) {
+            if (import.meta.env && import.meta.env.DEV) {
               setDebugOpen(true);
             }
           }}
@@ -670,7 +672,7 @@ export default function App() {
           onClose={() => setAboutPrivacyOpen(false)}
         />
 
-        {IS_DEV && DebugPanel && debugOpen && (
+        {import.meta.env && import.meta.env.DEV && DebugPanel && debugOpen && (
           <Suspense fallback={null}>
             <DebugPanel open={debugOpen} onClose={() => setDebugOpen(false)} />
           </Suspense>
