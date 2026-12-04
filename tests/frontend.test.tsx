@@ -1,0 +1,1623 @@
+import { testDom as dom } from './setupDom.ts';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import axe from 'axe-core';
+import React from 'react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+
+import App from '../src/App.tsx';
+import { AskHubView } from '../src/components/AskHubView.tsx';
+import { BottomNav } from '../src/components/BottomNav.tsx';
+import { CareerAgentDashboard } from '../src/components/CareerAgentDashboard.tsx';
+import { ConfirmModal } from '../src/components/ConfirmModal.tsx';
+import { DebugPanel } from '../src/components/DebugPanel.tsx';
+import { DiscoverFlow } from '../src/components/DiscoverFlow.tsx';
+import { DoubtDecoder } from '../src/components/DoubtDecoder.tsx';
+import { ErrorBoundary } from '../src/components/ErrorBoundary.tsx';
+import { ErrorRetry } from '../src/components/ErrorRetry.tsx';
+import { ExploreView } from '../src/components/ExploreView.tsx';
+import { HomeScreen } from '../src/components/HomeScreen.tsx';
+import { LoadingState } from '../src/components/LoadingState.tsx';
+import { MyCompassCard } from '../src/components/MyCompassCard.tsx';
+import { RoadmapView } from '../src/components/RoadmapView.tsx';
+import {
+  PathCardSkeleton,
+  WeekRoadmapSkeleton,
+} from '../src/components/SkeletonCards.tsx';
+import { SkillGapChecklist } from '../src/components/SkillGapChecklist.tsx';
+import { SmartAgentDrawer } from '../src/components/SmartAgentDrawer.tsx';
+import { SuggestPaths } from '../src/components/SuggestPaths.tsx';
+import { TryItModal } from '../src/components/TryItModal.tsx';
+import { WelcomeScreen } from '../src/components/WelcomeScreen.tsx';
+import {
+  getSampleRoadmapForPath,
+  SAMPLE_CAREER_PATHS,
+} from '../src/data/demoSample.ts';
+import {
+  createEmptyAnswers,
+  DEMO_STUDENT_ANSWERS,
+} from '../src/data/questions.ts';
+import { useCompassApp } from '../src/hooks/useCompassApp.ts';
+import { useExploreActions } from '../src/hooks/useExploreActions.ts';
+import { useTryItActions } from '../src/hooks/useTryItActions.ts';
+import { createInitialState } from '../src/services/storage.ts';
+import type { StudentState } from '../src/types/career.ts';
+
+async function assertZeroAxeViolations(
+  container: HTMLElement,
+  contextLabel: string
+) {
+  const results = await axe.run(container, {
+    runOnly: {
+      type: 'tag',
+      values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'],
+    },
+    rules: {
+      // jsdom does not compute visual layout contrast
+      'color-contrast': { enabled: false },
+    },
+  });
+  assert.equal(
+    results.violations.length,
+    0,
+    `${contextLabel} had axe violations: ${JSON.stringify(
+      results.violations.map((v) => ({
+        id: v.id,
+        impact: v.impact,
+        nodes: v.nodes.length,
+      })),
+      null,
+      2
+    )}`
+  );
+}
+
+test.afterEach(() => {
+  cleanup();
+  dom.window.localStorage.clear();
+});
+
+test('DiscoverFlow completes 8 questions, syncs aria-describedby counter, and passes axe audit', async () => {
+  function DiscoverHarness() {
+    const [answers, setAnswers] = React.useState(createEmptyAnswers);
+    const [idx, setIdx] = React.useState(0);
+    const [completed, setCompleted] = React.useState(false);
+
+    return React.createElement(
+      'main',
+      null,
+      completed
+        ? React.createElement('p', null, 'Discovery complete')
+        : React.createElement(DiscoverFlow, {
+            answers,
+            currentIndex: idx,
+            onChangeIndex: setIdx,
+            onUpdateAnswer: (key, selected, note) =>
+              setAnswers((prev) => ({ ...prev, [key]: { selected, note } })),
+            onComplete: () => setCompleted(true),
+            onTryDemo: () => {},
+            onOpenAsk: () => {},
+          })
+    );
+  }
+
+  const { container } = render(React.createElement(DiscoverHarness));
+  await assertZeroAxeViolations(container, 'DiscoverFlow');
+
+  for (let q = 0; q < 8; q++) {
+    const optionBtn = container.querySelectorAll(
+      'button[aria-pressed]'
+    )[0] as HTMLButtonElement;
+    assert.ok(optionBtn, `Question ${q + 1} option exists`);
+    fireEvent.click(optionBtn);
+
+    const textarea = container.querySelector('textarea') as HTMLTextAreaElement;
+    assert.ok(
+      textarea.getAttribute('aria-describedby'),
+      'textarea links hint & counter'
+    );
+    if (q === 0) {
+      fireEvent.change(textarea, { target: { value: 'Loving visual code' } });
+      assert.ok(screen.getByText('18/240'));
+    }
+
+    const nextBtn =
+      q === 7
+        ? screen.getByRole('button', { name: /See my 3 career paths/i })
+        : screen.getByRole('button', { name: /Continue/i });
+    fireEvent.click(nextBtn);
+  }
+
+  assert.ok(screen.getByText('Discovery complete'));
+});
+
+test('RoadmapView supports ArrowRight, ArrowLeft, Home, End keyboard tab navigation and passes axe audit', async () => {
+  const chosenPath = SAMPLE_CAREER_PATHS[0];
+  const roadmap = getSampleRoadmapForPath(chosenPath.id);
+
+  const { container } = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(RoadmapView, {
+        chosenPath,
+        roadmap,
+        loadingWeeks: [],
+        failedWeeks: {},
+        streamedWeekOneTheme: null,
+        isSampleResult: true,
+        isLoadingWeekOne: false,
+        onRetryWeek: () => {},
+        onRefreshLiveRoadmap: () => {},
+        onBackToPaths: () => {},
+        onOpenAgent: () => {},
+      })
+    )
+  );
+
+  await assertZeroAxeViolations(container, 'RoadmapView');
+
+  const tab1 = screen.getByRole('tab', { name: /Week 1/i });
+  const tab2 = screen.getByRole('tab', { name: /Week 2/i });
+  const tab4 = screen.getByRole('tab', { name: /Week 4/i });
+
+  tab1.focus();
+  fireEvent.keyDown(tab1, { key: 'ArrowRight' });
+  assert.equal(tab2.getAttribute('aria-selected'), 'true');
+  assert.equal(document.activeElement, tab2);
+
+  fireEvent.keyDown(tab2, { key: 'End' });
+  assert.equal(tab4.getAttribute('aria-selected'), 'true');
+  assert.equal(document.activeElement, tab4);
+
+  fireEvent.keyDown(tab4, { key: 'Home' });
+  assert.equal(tab1.getAttribute('aria-selected'), 'true');
+  assert.equal(document.activeElement, tab1);
+
+  fireEvent.keyDown(tab1, { key: 'ArrowLeft' });
+  assert.equal(tab4.getAttribute('aria-selected'), 'true');
+});
+
+test('CareerAgentDashboard handles keyboard week tabs, task toggling, Honest Mode, milestone indicator, and .md export', async () => {
+  const chosenPath = SAMPLE_CAREER_PATHS[0];
+  const initialRoadmap = getSampleRoadmapForPath(chosenPath.id);
+
+  // Mock URL.createObjectURL / revokeObjectURL and anchor click for Markdown export verification
+  const createdBlobs: Blob[] = [];
+  let exportedFilename = '';
+  const origCreateObjectUrl = URL.createObjectURL;
+  const origRevokeObjectUrl = URL.revokeObjectURL;
+  URL.createObjectURL = ((blob: Blob) => {
+    createdBlobs.push(blob);
+    return 'blob:study-log';
+  }) as typeof URL.createObjectURL;
+  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+  const origAnchorClick = dom.window.HTMLAnchorElement.prototype.click;
+  dom.window.HTMLAnchorElement.prototype.click = function (
+    this: HTMLAnchorElement
+  ) {
+    exportedFilename = this.download;
+  };
+
+  function AgentHarness() {
+    const [activeWeek, setActiveWeek] = React.useState(1);
+    const [honest, setHonest] = React.useState(false);
+    const [weeks, setWeeks] = React.useState(initialRoadmap);
+
+    return React.createElement(
+      'main',
+      null,
+      React.createElement(CareerAgentDashboard, {
+        answers: DEMO_STUDENT_ANSWERS,
+        chosenPath,
+        topSuggestedPath: chosenPath,
+        isDemo: true,
+        isSampleResult: true,
+        roadmap: weeks,
+        loadingWeeks: [],
+        activeWeekNumber: activeWeek,
+        honestMode: honest,
+        adaptationHistory: [
+          {
+            id: 'a1',
+            fromWeek: 1,
+            toWeek: 2,
+            completedCount: 2,
+            skippedCount: 2,
+            reason: 'Scoped down Week 2 for exam balance.',
+            honestModeUsed: honest,
+            timestamp: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+        chatMessages: [],
+        isAdapting: false,
+        adaptError: null,
+        isChatLoading: false,
+        chatError: null,
+        onSelectWeek: setActiveWeek,
+        onToggleTask: (wk, taskId) => {
+          setWeeks((prev) =>
+            prev.map((w) =>
+              w.weekNumber === wk
+                ? {
+                    ...w,
+                    tasks: w.tasks.map((t) =>
+                      t.id === taskId ? { ...t, done: !t.done } : t
+                    ),
+                  }
+                : w
+            )
+          );
+        },
+        onToggleHonestMode: () => setHonest((v) => !v),
+        onAdaptNextWeek: () => {},
+        onRetryAdapt: () => {},
+        onSendChat: () => {},
+        onRetryChat: () => {},
+        onOpenRoadmap: () => {},
+      })
+    );
+  }
+
+  try {
+    const { container } = render(React.createElement(AgentHarness));
+    await assertZeroAxeViolations(container, 'CareerAgentDashboard');
+
+    // Milestone progress bar rendered
+    assert.ok(
+      screen.getByRole('progressbar', {
+        name: /Overall 4-week roadmap progress/i,
+      })
+    );
+
+    // Chat aria-describedby character count updates
+    const chatBox = screen.getByLabelText(/Ask your AI career agent/i);
+    assert.equal(
+      chatBox.getAttribute('aria-describedby'),
+      'agent-chat-hint agent-chat-count'
+    );
+    fireEvent.change(chatBox, { target: { value: 'Exam week advice' } });
+    assert.ok(screen.getByText('16/600'));
+
+    // Honest mode switch toggles cleanly
+    const honestSwitch = screen.getByRole('switch', { name: /Honest mode/i });
+    fireEvent.click(honestSwitch);
+    assert.equal(honestSwitch.getAttribute('aria-checked'), 'true');
+    assert.ok(screen.getByText(/Honest mode active:/i));
+
+    // Task toggle updates counts
+    const firstTaskBtn = container.querySelector(
+      '#agent-tabpanel ul button'
+    ) as HTMLButtonElement;
+    const beforePressed = firstTaskBtn.getAttribute('aria-pressed');
+    fireEvent.click(firstTaskBtn);
+    assert.notEqual(firstTaskBtn.getAttribute('aria-pressed'), beforePressed);
+
+    // Keyboard tab navigation across agent weeks
+    const tab1 = screen.getByRole('tab', { name: /Week 1/i });
+    const tab2 = screen.getByRole('tab', { name: /Week 2/i });
+    tab1.focus();
+    fireEvent.keyDown(tab1, { key: 'ArrowRight' });
+    assert.equal(tab2.getAttribute('aria-selected'), 'true');
+    assert.equal(document.activeElement, tab2);
+
+    // Export Study Log (.md) triggers Blob download
+    const exportBtn = screen.getByRole('button', {
+      name: /Export Study Log \(\.md\)/i,
+    });
+    fireEvent.click(exportBtn);
+    assert.equal(exportedFilename, 'second-compass-study-log.md');
+    assert.equal(createdBlobs.length, 1);
+    const mdContent = await createdBlobs[0].text();
+    assert.match(mdContent, /# Second Compass — Personal Study Log/);
+    assert.ok(mdContent.includes(chosenPath.title));
+  } finally {
+    URL.createObjectURL = origCreateObjectUrl;
+    URL.revokeObjectURL = origRevokeObjectUrl;
+    dom.window.HTMLAnchorElement.prototype.click = origAnchorClick;
+  }
+});
+
+test('DoubtDecoder renders cards, follow-ups, aria-describedby counter, and passes axe audit', async () => {
+  const submitted: Array<{
+    selectedCards: string[];
+    messyText: string;
+    followUpQuestion?: string;
+  }> = [];
+  const sampleDoubt = {
+    id: 'd1',
+    selectedCards: ["I don't know where to begin"],
+    messyText: 'Overwhelmed by DSA talk',
+    response: {
+      whatYoureReallyAsking: 'Where is a realistic starting line?',
+      honestAnswer: 'Begin with one tiny interactive build this week.',
+      tinyStepToday: 'Install VS Code and build a single color button.',
+      followUps: ['How much DSA in Sem 2?'],
+    },
+    timestamp: '2026-01-01T00:00:00.000Z',
+  };
+
+  const { container } = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(DoubtDecoder, {
+        doubts: [sampleDoubt],
+        isLoading: false,
+        error: null,
+        onSubmitDoubt: (p) => submitted.push(p),
+        onRetry: () => {},
+      })
+    )
+  );
+
+  await assertZeroAxeViolations(container, 'DoubtDecoder');
+
+  const textarea = screen.getByLabelText(/Or say it messy/i);
+  assert.equal(
+    textarea.getAttribute('aria-describedby'),
+    'doubt-messy-hint doubt-messy-count'
+  );
+  fireEvent.change(textarea, { target: { value: 'Feeling stuck' } });
+  assert.ok(screen.getByText('13/500'));
+
+  fireEvent.click(
+    screen.getByRole('button', { name: /How much DSA in Sem 2\?/i })
+  );
+  assert.equal(submitted[0].followUpQuestion, 'How much DSA in Sem 2?');
+});
+
+test('ConfirmModal, MyCompassCard screenshot modal, and DebugPanel trap Tab/Shift+Tab and restore focus on Escape', async () => {
+  function ModalHarness() {
+    const [open, setOpen] = React.useState(false);
+    return React.createElement(
+      'div',
+      null,
+      React.createElement(
+        'button',
+        { type: 'button', onClick: () => setOpen(true) },
+        'Open reset confirm'
+      ),
+      React.createElement(ConfirmModal, {
+        open,
+        title: 'Reset progress?',
+        description: 'Everything will be cleared.',
+        confirmLabel: 'Confirm reset',
+        onConfirm: () => setOpen(false),
+        onCancel: () => setOpen(false),
+      })
+    );
+  }
+
+  const { container } = render(React.createElement(ModalHarness));
+  const triggerBtn = screen.getByRole('button', { name: 'Open reset confirm' });
+  triggerBtn.focus();
+  fireEvent.click(triggerBtn);
+
+  const dialog = screen.getByRole('dialog');
+  await assertZeroAxeViolations(dialog, 'ConfirmModal');
+
+  const keepBtn = screen.getByRole('button', { name: 'Keep my progress' });
+  const confirmBtn = screen.getByRole('button', { name: 'Confirm reset' });
+  assert.equal(document.activeElement, keepBtn);
+
+  // Shift+Tab from first button wraps to last button
+  fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+  assert.equal(document.activeElement, confirmBtn);
+
+  // Tab from last button wraps to first button
+  fireEvent.keyDown(document, { key: 'Tab', shiftKey: false });
+  assert.equal(document.activeElement, keepBtn);
+
+  // Escape closes and restores focus to trigger button
+  fireEvent.keyDown(document, { key: 'Escape' });
+  assert.equal(screen.queryByRole('dialog'), null);
+  assert.equal(document.activeElement, triggerBtn);
+
+  // Also verify DebugPanel & MyCompassCard expanded modal pass axe & Escape focus restoration
+  const { container: cardContainer } = render(
+    React.createElement(MyCompassCard, {
+      answers: DEMO_STUDENT_ANSWERS,
+      chosenPath: SAMPLE_CAREER_PATHS[0],
+      topSuggestedPath: SAMPLE_CAREER_PATHS[0],
+      roadmap: getSampleRoadmapForPath(SAMPLE_CAREER_PATHS[0].id),
+      activeWeekNumber: 1,
+      isDemo: true,
+      isSampleResult: true,
+    })
+  );
+  const expandBtn = screen.getByRole('button', {
+    name: /Open screenshot view/i,
+  });
+  expandBtn.focus();
+  fireEvent.click(expandBtn);
+  const cardDialog = screen.getByRole('dialog', {
+    name: /Shareable My Compass card/i,
+  });
+  await assertZeroAxeViolations(cardDialog, 'MyCompassCard Modal');
+  fireEvent.keyDown(document, { key: 'Escape' });
+  assert.equal(document.activeElement, expandBtn);
+  void cardContainer;
+  void container;
+
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        primaryModel: 'gemini-4-hydrogen',
+        featureModels: {},
+        thinkingLevel: 'LOW',
+        maxConcurrentCalls: 4,
+        timeoutSeconds: 45,
+        activeGeminiCalls: 0,
+        queuedGeminiCalls: 0,
+        hasApiKeyConfigured: true,
+        nodeEnv: 'test',
+      }),
+      { status: 200 }
+    )) as typeof fetch;
+
+  try {
+    const debugWrap = render(
+      React.createElement(DebugPanel, { open: true, onClose: () => {} })
+    );
+    await waitFor(() => screen.getByText(/Primary model:/i));
+    await assertZeroAxeViolations(debugWrap.container, 'DebugPanel');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('WelcomeScreen and SuggestPaths pass axe audit, and full App updates document.title & polite announcer', async () => {
+  const welcomeRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(WelcomeScreen, {
+        onStartDiscover: () => {},
+        onTryDemo: () => {},
+        onOpenAsk: () => {},
+      })
+    )
+  );
+  await assertZeroAxeViolations(welcomeRes.container, 'WelcomeScreen');
+  cleanup();
+
+  const suggestRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(SuggestPaths, {
+        paths: SAMPLE_CAREER_PATHS,
+        chosenPathId: null,
+        isDemo: true,
+        isSampleResult: true,
+        isLoading: false,
+        error: null,
+        onSelectPath: () => {},
+        onEditAnswers: () => {},
+        onRegenerate: () => {},
+        onOpenRoadmap: () => {},
+        onOpenAsk: () => {},
+      })
+    )
+  );
+  await assertZeroAxeViolations(suggestRes.container, 'SuggestPaths');
+  cleanup();
+
+  const appRes = render(React.createElement(App));
+  await waitFor(() => assert.match(document.title, /Second Compass/));
+  await assertZeroAxeViolations(appRes.container, 'App Welcome');
+
+  const demoBtn = screen.getAllByRole('button', {
+    name: /Try demo student/i,
+  })[0];
+  fireEvent.click(demoBtn);
+
+  await waitFor(() => {
+    assert.match(document.title, /3 Personalized Career Paths/);
+  });
+  const announcer = appRes.container.querySelector('[aria-live="polite"]');
+  assert.ok(announcer);
+  assert.match(
+    announcer.textContent ?? '',
+    /Step 2: Three Career Path Suggestions/
+  );
+});
+
+test('useCompassApp runs live path suggestion, roadmap generation, single-week retry, chat, adapt, doubt cache, and start-over', async () => {
+  const origFetch = globalThis.fetch;
+  const sampleRoadmap = getSampleRoadmapForPath(SAMPLE_CAREER_PATHS[0].id);
+  let failWeek2Once = true;
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const body = init?.body
+      ? (JSON.parse(String(init.body)) as { weekNumber?: number })
+      : {};
+
+    if (url.endsWith('/api/suggest-paths-stream')) {
+      const streamBody = new ReadableStream({
+        start(controller) {
+          const enc = new TextEncoder();
+          for (const p of SAMPLE_CAREER_PATHS) {
+            controller.enqueue(
+              enc.encode(
+                `event: path\ndata: ${JSON.stringify({ path: p })}\n\n`
+              )
+            );
+          }
+          controller.enqueue(
+            enc.encode('event: done\ndata: {"count":3,"debugLogs":[]}\n\n')
+          );
+          controller.close();
+        },
+      });
+      return new Response(streamBody, { status: 200 });
+    }
+
+    if (url.endsWith('/api/generate-roadmap-week-stream')) {
+      const w1 = { ...sampleRoadmap[0], isStarter: false };
+      const streamBody = new ReadableStream({
+        start(controller) {
+          const enc = new TextEncoder();
+          controller.enqueue(
+            enc.encode(`event: partial\ndata: {"theme":"${w1.theme}"}\n\n`)
+          );
+          controller.enqueue(
+            enc.encode(
+              `event: week\ndata: ${JSON.stringify({ week: w1, debugLogs: [] })}\n\n`
+            )
+          );
+          controller.close();
+        },
+      });
+      return new Response(streamBody, { status: 200 });
+    }
+
+    if (url.endsWith('/api/generate-roadmap-week')) {
+      const wkNum = Number(body.weekNumber) || 2;
+      if (wkNum === 2 && failWeek2Once) {
+        failWeek2Once = false;
+        return new Response(JSON.stringify({ error: 'Temporary overload' }), {
+          status: 503,
+        });
+      }
+      const wk = { ...sampleRoadmap[wkNum - 1], isStarter: false };
+      return new Response(JSON.stringify({ week: wk }), { status: 200 });
+    }
+
+    if (url.endsWith('/api/adapt-week')) {
+      const updated = {
+        ...sampleRoadmap[1],
+        theme: 'Adapted Live Week 2',
+        isStarter: false,
+      };
+      return new Response(
+        JSON.stringify({
+          adaptationReason: 'Adjusted after Week 1 review',
+          updatedWeek: updated,
+        }),
+        { status: 200 }
+      );
+    }
+
+    if (url.endsWith('/api/agent-chat')) {
+      return new Response(JSON.stringify({ reply: 'Keep building!' }), {
+        status: 200,
+      });
+    }
+
+    if (url.endsWith('/api/decode-doubt')) {
+      return new Response(
+        JSON.stringify({
+          decoded: {
+            whatYoureReallyAsking: 'Can I pace this?',
+            honestAnswer: 'Yes, steady beats rushed.',
+            tinyStepToday: 'Do one 20-min build.',
+            followUps: [],
+          },
+        }),
+        { status: 200 }
+      );
+    }
+
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+
+  try {
+    let hookApi: ReturnType<typeof useCompassApp> | null = null;
+    function LiveHookHarness() {
+      const api = useCompassApp();
+      hookApi = api;
+      return React.createElement('div', null, api.state.stage);
+    }
+
+    render(React.createElement(LiveHookHarness));
+
+    act(() => {
+      hookApi!.handleUpdateAnswer('branch', ['CSE'], 'Love design');
+    });
+
+    await act(async () => {
+      await hookApi!.runSuggestPaths(DEMO_STUDENT_ANSWERS);
+    });
+    assert.equal(hookApi!.state.suggestedPaths.length, 3);
+    assert.equal(hookApi!.state.stage, 'suggest');
+
+    // Second call with same answers uses local cache without re-calling Gemini
+    await act(async () => {
+      await hookApi!.runSuggestPaths(DEMO_STUDENT_ANSWERS);
+    });
+
+    await act(async () => {
+      await hookApi!.runGenerateRoadmap(SAMPLE_CAREER_PATHS[0]);
+    });
+    assert.equal(hookApi!.failedWeeks[2], 'Temporary overload');
+
+    await act(async () => {
+      await hookApi!.handleRetrySingleWeek(2);
+    });
+    assert.equal(hookApi!.failedWeeks[2], undefined);
+
+    // Cached 4-week roadmap hit reuses existing personalized weeks without refetching
+    await act(async () => {
+      await hookApi!.runGenerateRoadmap(SAMPLE_CAREER_PATHS[0]);
+    });
+    assert.equal(hookApi!.state.roadmap.length, 4);
+
+    // Toggle task, adapt next week, send chat, decode doubt + cached doubt hit
+    act(() => {
+      hookApi!.handleToggleTask(1, sampleRoadmap[0].tasks[0].id);
+    });
+
+    await act(async () => {
+      await hookApi!.handleAdaptNextWeek();
+      await hookApi!.handleSendChat('Any exam tips?');
+      await hookApi!.handleSubmitDoubt({
+        selectedCards: ['Lost'],
+        messyText: 'Too much noise',
+      });
+    });
+
+    assert.equal(hookApi!.state.chatMessages.length, 2);
+    assert.equal(hookApi!.state.doubts.length, 1);
+
+    // Identical doubt reuses cached DoubtEntry cleanly
+    await act(async () => {
+      await hookApi!.handleSubmitDoubt({
+        selectedCards: ['Lost'],
+        messyText: 'Too much noise',
+      });
+    });
+    assert.equal(hookApi!.state.doubts.length, 1);
+
+    // Error fallback branches (week-1 fail, adapt/chat/doubt errors, then suggest paths fallback to sample)
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Gemini overloaded' }), {
+        status: 503,
+      })) as typeof fetch;
+
+    await act(async () => {
+      await hookApi!.handleAdaptNextWeek();
+      await hookApi!.handleSendChat('Still stuck?');
+      await hookApi!.handleSubmitDoubt({
+        selectedCards: ['Overwhelmed'],
+        messyText: 'New doubt on overload',
+      });
+    });
+    assert.ok(hookApi!.adaptError);
+    assert.ok(hookApi!.chatError);
+    assert.ok(hookApi!.doubtError);
+
+    await act(async () => {
+      await hookApi!.runGenerateRoadmap(SAMPLE_CAREER_PATHS[1], true);
+    });
+    assert.ok(hookApi!.failedWeeks[1]);
+
+    // Restore working mock for Week 1 retry + batch roadmap generation while chosenPath is still selected
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit
+    ) => {
+      const url = String(input);
+      const body = init?.body
+        ? (JSON.parse(String(init.body)) as { weekNumber?: number })
+        : {};
+      if (url.endsWith('/api/generate-roadmap-week-stream')) {
+        const w1 = { ...sampleRoadmap[0], isStarter: false };
+        const streamBody = new ReadableStream({
+          start(controller) {
+            const enc = new TextEncoder();
+            controller.enqueue(
+              enc.encode(
+                `event: week\ndata: ${JSON.stringify({ week: w1 })}\n\n`
+              )
+            );
+            controller.close();
+          },
+        });
+        return new Response(streamBody, { status: 200 });
+      }
+      if (url.endsWith('/api/generate-roadmap-week')) {
+        const wkNum = Number(body.weekNumber) || 2;
+        return new Response(
+          JSON.stringify({
+            week: { ...sampleRoadmap[wkNum - 1], isStarter: false },
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith('/api/generate-roadmap-batch')) {
+        return new Response(
+          JSON.stringify({
+            weeks: sampleRoadmap.map((w) => ({ ...w, isStarter: false })),
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+
+    await act(async () => {
+      await hookApi!.handleRetrySingleWeek(1);
+    });
+    assert.equal(hookApi!.failedWeeks[1], undefined);
+
+    await act(async () => {
+      await hookApi!.runGenerateRoadmapBatch(SAMPLE_CAREER_PATHS[2]);
+    });
+    assert.equal(hookApi!.state.roadmap.length, 4);
+    assert.equal(hookApi!.state.chosenPathId, SAMPLE_CAREER_PATHS[2].id);
+
+    // Re-mock 503 to verify runSuggestPaths falls back cleanly to sample paths
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: 'Gemini overloaded' }), {
+        status: 503,
+      })) as typeof fetch;
+
+    await act(async () => {
+      await hookApi!.runSuggestPaths(DEMO_STUDENT_ANSWERS, {
+        forceRefresh: true,
+      });
+    });
+    assert.equal(hookApi!.state.isSampleResult, true);
+    assert.equal(hookApi!.state.suggestedPaths.length, 3);
+    assert.equal(
+      hookApi!.suggestError,
+      'Gemini is very busy right now. Your answers are saved, so tap Try again in a moment.'
+    );
+
+    act(() => {
+      hookApi!.handleConfirmStartOver();
+    });
+    assert.equal(hookApi!.state.stage, 'welcome');
+    assert.equal(hookApi!.state.roadmap.length, 0);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('useCompassApp uses feature-scoped AbortControllers so tab switches keep background tasks alive while re-runs, demo, start-over, and unmount abort', async () => {
+  dom.window.localStorage.clear();
+  const origFetch = globalThis.fetch;
+  const abortedUrls: string[] = [];
+
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        abortedUrls.push(url);
+        reject(
+          new dom.window.DOMException(
+            'The operation was aborted.',
+            'AbortError'
+          )
+        );
+      });
+    });
+  }) as typeof fetch;
+
+  try {
+    let hookApi: ReturnType<typeof useCompassApp> | null = null;
+    function HookHarness() {
+      const api = useCompassApp();
+      hookApi = api;
+      return React.createElement('div', null, api.state.stage);
+    }
+
+    const { unmount } = render(React.createElement(HookHarness));
+    act(() => {
+      hookApi!.handleTryDemo();
+    });
+
+    // 1. Switching tabs does NOT abort unrelated background batch or doubt requests
+    let batchPromise1: Promise<void>;
+    let doubtPromise: Promise<void>;
+    act(() => {
+      batchPromise1 = hookApi!.runGenerateRoadmapBatch(SAMPLE_CAREER_PATHS[0]);
+      doubtPromise = hookApi!.handleSubmitDoubt({
+        selectedCards: ['Overwhelmed'],
+        messyText: 'Help',
+      });
+    });
+    act(() => {
+      hookApi!.handleNavigate('ask');
+      hookApi!.handleNavigate('explore');
+    });
+    assert.equal(abortedUrls.length, 0);
+
+    // 2. Starting a new batch roadmap run aborts the previous batch run; handleTryDemo aborts pending doubt
+    let batchPromise2: Promise<void>;
+    act(() => {
+      batchPromise2 = hookApi!.runGenerateRoadmapBatch(SAMPLE_CAREER_PATHS[1]);
+    });
+    await batchPromise1!;
+    assert.ok(abortedUrls.includes('/api/generate-roadmap-batch'));
+
+    act(() => {
+      hookApi!.handleTryDemo();
+    });
+    await Promise.all([batchPromise2!, doubtPromise!]);
+    assert.ok(abortedUrls.includes('/api/decode-doubt'));
+
+    // 3. Unmount aborts active adapt & chat requests
+    let adaptPromise: Promise<void>;
+    let chatPromise: Promise<void>;
+    act(() => {
+      adaptPromise = hookApi!.handleAdaptNextWeek();
+      chatPromise = hookApi!.handleSendChat('Hello agent');
+    });
+
+    unmount();
+    await Promise.all([adaptPromise!, chatPromise!]);
+
+    assert.ok(abortedUrls.includes('/api/adapt-week'));
+    assert.ok(abortedUrls.includes('/api/agent-chat'));
+  } finally {
+    globalThis.fetch = origFetch;
+    cleanup();
+  }
+});
+
+test('HomeScreen, ExploreView, TryItModal, SkillGapChecklist, BottomNav, SmartAgentDrawer, and AskHubView render cleanly and pass axe audit', async () => {
+  const sampleCareer = SAMPLE_CAREER_PATHS[0];
+  const sampleWeeks = getSampleRoadmapForPath(sampleCareer.id);
+  const sampleTried = {
+    id: 'try-1',
+    careerId: 'data-analytics',
+    careerTitle: 'Data & Business Analyst',
+    taskTitle: 'Clean a messy canteen list',
+    prompt: 'Fix duplicates in 4 rows.',
+    steps: ['Read list', 'Fix duplicates'],
+    userAnswer: 'Merged Chai rows.',
+    feedback: 'Clear thinking!',
+    whatWorked: 'Spotted duplicate spelling.',
+    rating: 'yes' as const,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  // 1. HomeScreen + BottomNav
+  let completedTaskCalled = false;
+  const homeRes = render(
+    React.createElement(
+      'div',
+      null,
+      React.createElement(
+        'main',
+        null,
+        React.createElement(HomeScreen, {
+          topCareer: sampleCareer,
+          hasQuizMatches: true,
+          roadmap: sampleWeeks,
+          activeWeekNumber: 1,
+          triedTasks: [sampleTried],
+          isSampleResult: false,
+          onCompleteTask: () => {
+            completedTaskCalled = true;
+          },
+          onStartTryIt: () => {},
+          onOpenPlan: () => {},
+          onOpenExplore: () => {},
+          onOpenMatches: () => {},
+          onRetakeQuiz: () => {},
+          onOpenTriedEntry: () => {},
+        })
+      ),
+      React.createElement(BottomNav, {
+        stage: 'home',
+        onNavigate: () => {},
+      })
+    )
+  );
+  await assertZeroAxeViolations(homeRes.container, 'HomeScreen + BottomNav');
+  assert.ok(screen.getByText(sampleCareer.title));
+  assert.ok(screen.getByText(/Do this next/i));
+  assert.ok(screen.getByRole('progressbar', { name: /4-week plan progress/i }));
+  assert.ok(screen.getByText(/Explore another career/i));
+  assert.ok(screen.getByText(/Retake quiz/i));
+  assert.ok(screen.getByText(/Enjoyed: Yes/i));
+  fireEvent.click(screen.getByRole('button', { name: /Mark this done/i }));
+  assert.equal(completedTaskCalled, true);
+  cleanup();
+
+  // 2. ExploreView catalog search & detail Reality Check card
+  let selectedId = '';
+  const exploreCatalogRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(ExploreView, {
+        exploredCareersById: {
+          'data-analytics': {
+            id: 'data-analytics',
+            title: 'Data & Business Analyst',
+            domainLabel: 'Numbers · Stories',
+            dayInTheLife: ['Line 1', 'Line 2', 'Line 3'],
+            realityCheck: {
+              indiaEntrySalary: '₹4–7 LPA',
+              workHours: '40–45 hrs/week',
+              difficulty: 'Easy',
+              disclaimer: 'Estimates, check before deciding.',
+            },
+            skillsNeeded: ['Spreadsheets', 'SQL basics'],
+            honestChallenge: 'Messy sheets take patience.',
+          },
+        },
+        activeExploredCareerId: null,
+        triedTasks: [sampleTried],
+        isLoading: false,
+        error: null,
+        onSelectCareer: (id) => {
+          selectedId = id;
+        },
+        onRetryCareer: () => {},
+        onClearSelectedCareer: () => {},
+        onStartTryIt: () => {},
+        onBuildPlan: () => {},
+        onTakeQuiz: () => {},
+      })
+    )
+  );
+  await assertZeroAxeViolations(
+    exploreCatalogRes.container,
+    'ExploreView List'
+  );
+  const searchBox = screen.getByLabelText(/Search careers/i);
+  fireEvent.change(searchBox, { target: { value: 'Game' } });
+  assert.ok(screen.getByText('Indie Game Developer'));
+  fireEvent.click(screen.getByText('Indie Game Developer'));
+  assert.equal(selectedId, 'indie-game-dev');
+  cleanup();
+
+  const exploreDetailRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(ExploreView, {
+        exploredCareersById: {
+          'data-analytics': {
+            id: 'data-analytics',
+            title: 'Data & Business Analyst',
+            domainLabel: 'Numbers · Stories',
+            dayInTheLife: ['Line 1', 'Line 2', 'Line 3'],
+            realityCheck: {
+              indiaEntrySalary: '₹4–7 LPA',
+              workHours: '40–45 hrs/week',
+              difficulty: 'Easy',
+              disclaimer: 'Estimates, check before deciding.',
+            },
+            skillsNeeded: ['Spreadsheets', 'SQL basics'],
+            honestChallenge: 'Messy sheets take patience.',
+          },
+        },
+        activeExploredCareerId: 'data-analytics',
+        triedTasks: [sampleTried],
+        isLoading: false,
+        error: null,
+        onSelectCareer: () => {},
+        onRetryCareer: () => {},
+        onClearSelectedCareer: () => {},
+        onStartTryIt: () => {},
+        onBuildPlan: () => {},
+        onTakeQuiz: () => {},
+      })
+    )
+  );
+  await assertZeroAxeViolations(
+    exploreDetailRes.container,
+    'ExploreView Detail'
+  );
+  assert.ok(screen.getByText('₹4–7 LPA'));
+  assert.ok(screen.getByText(/Estimates, check before deciding/i));
+  cleanup();
+
+  // 3. TryItModal accessibility, rating buttons, and Escape close
+  let chosenRating = '';
+  let modalClosed = false;
+  const tryRes = render(
+    React.createElement(TryItModal, {
+      open: true,
+      careerTitle: 'Data & Business Analyst',
+      task: {
+        careerId: 'data-analytics',
+        careerTitle: 'Data & Business Analyst',
+        taskTitle: sampleTried.taskTitle,
+        prompt: sampleTried.prompt,
+        steps: sampleTried.steps,
+        examplePlaceholder: 'Write answer...',
+      },
+      savedEntry: sampleTried,
+      isTaskLoading: false,
+      taskError: null,
+      isFeedbackLoading: false,
+      feedbackError: null,
+      onRetryLoadTask: () => {},
+      onSubmitAnswer: () => {},
+      onRetrySubmitAnswer: () => {},
+      onSelectRating: (_id, r) => {
+        chosenRating = r;
+      },
+      onClose: () => {
+        modalClosed = true;
+      },
+    })
+  );
+  await assertZeroAxeViolations(tryRes.container, 'TryItModal');
+  fireEvent.click(screen.getByRole('button', { name: 'Meh' }));
+  assert.equal(chosenRating, 'meh');
+  fireEvent.keyDown(document, { key: 'Escape' });
+  assert.equal(modalClosed, true);
+  cleanup();
+
+  // 4. SkillGapChecklist + SmartAgentDrawer + AskHubView
+  let addedSkill = '';
+  const skillRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(SkillGapChecklist, {
+        careerTitle: sampleCareer.title,
+        skills: ['HTML & CSS flexbox', 'SQL basics'],
+        answers: DEMO_STUDENT_ANSWERS,
+        statusOverrides: {},
+        activeWeekNumber: 1,
+        onToggleSkillStatus: () => {},
+        onAddSkillToWeek: (s) => {
+          addedSkill = s;
+          return true;
+        },
+      })
+    )
+  );
+  await assertZeroAxeViolations(skillRes.container, 'SkillGapChecklist');
+  fireEvent.click(
+    screen.getByRole('button', { name: /Still to learn · Add to Week 1/i })
+  );
+  assert.equal(addedSkill, 'SQL basics');
+  cleanup();
+
+  const drawerRes = render(
+    React.createElement(SmartAgentDrawer, {
+      open: true,
+      chosenPathTitle: sampleCareer.title,
+      suggestedPrompts: ['Q1?', 'Q2?', 'Q3?'],
+      honestMode: false,
+      chatMessages: [],
+      isChatLoading: false,
+      chatError: null,
+      onToggleHonestMode: () => {},
+      onSendChat: () => {},
+      onRetryChat: () => {},
+      onClose: () => {},
+    })
+  );
+  await assertZeroAxeViolations(drawerRes.container, 'SmartAgentDrawer');
+  assert.ok(screen.getByText('Q1?'));
+  cleanup();
+
+  const askHubRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(AskHubView, {
+        chosenPathTitle: null,
+        suggestedPrompts: ['Prompt A', 'Prompt B', 'Prompt C'],
+        honestMode: false,
+        chatMessages: [],
+        isChatLoading: false,
+        chatError: null,
+        doubts: [],
+        doubtLoading: false,
+        doubtError: null,
+        onToggleHonestMode: () => {},
+        onSendChat: () => {},
+        onRetryChat: () => {},
+        onSubmitDoubt: () => {},
+        onRetryDoubt: () => {},
+      })
+    )
+  );
+  await assertZeroAxeViolations(askHubRes.container, 'AskHubView');
+  cleanup();
+});
+
+test('App stage navigation moves keyboard focus to the new view primary heading without stealing initial focus', async () => {
+  dom.window.localStorage.clear();
+  dom.window.sessionStorage.clear();
+  (dom.window.document.body as HTMLElement).focus();
+
+  const appRes = render(React.createElement(App));
+  assert.ok(
+    screen.getByRole('button', { name: /Begin 8-question check-in/i }),
+    'Welcome screen renders'
+  );
+  // Initial load should not jump focus into h1
+  assert.notEqual(document.activeElement?.tagName, 'H1');
+
+  // Navigate to Discover -> focus should land on Discover h1
+  fireEvent.click(
+    screen.getByRole('button', { name: /Begin 8-question check-in/i })
+  );
+  await waitFor(() => {
+    const active = document.activeElement as HTMLElement | null;
+    assert.equal(active?.tagName, 'H1');
+    assert.match(active?.textContent ?? '', /Which engineering branch/i);
+    assert.equal(active?.tabIndex, -1);
+  });
+
+  // Navigate to Ask -> focus should move to Ask h1
+  const askNavButtons = screen.getAllByRole('button', { name: /^Ask$/i });
+  fireEvent.click(askNavButtons[0]);
+  await waitFor(() => {
+    const active = document.activeElement as HTMLElement | null;
+    assert.equal(active?.tagName, 'H1');
+    assert.match(
+      active?.textContent ?? '',
+      /Get quick answers or sort out messy doubts/i
+    );
+  });
+
+  appRes.unmount();
+  cleanup();
+});
+
+test('useCompassApp handleAddSkillToWeek returns boolean purely and avoids duplicate tasks', () => {
+  dom.window.localStorage.clear();
+  let hookApi: ReturnType<typeof useCompassApp> | null = null;
+  function HookHarness() {
+    const api = useCompassApp();
+    hookApi = api;
+    return React.createElement('div', null, String(api.state.roadmap.length));
+  }
+
+  const { unmount } = render(React.createElement(HookHarness));
+  act(() => {
+    hookApi!.handleTryDemo();
+  });
+
+  const initialCount = hookApi!.state.roadmap[0].tasks.length;
+  let firstAdded = false;
+  act(() => {
+    firstAdded = hookApi!.handleAddSkillToWeek('SQL query joins');
+  });
+  assert.equal(firstAdded, true);
+  assert.equal(hookApi!.state.roadmap[0].tasks.length, initialCount + 1);
+
+  let secondAdded = true;
+  act(() => {
+    secondAdded = hookApi!.handleAddSkillToWeek('SQL query joins');
+  });
+  assert.equal(secondAdded, false);
+  assert.equal(hookApi!.state.roadmap[0].tasks.length, initialCount + 1);
+
+  unmount();
+  cleanup();
+});
+
+test('ErrorBoundary, ErrorRetry, LoadingState, SkeletonCards, and HomeScreen empty state render safely and pass axe', async () => {
+  let shouldThrow = true;
+  let resetCalled = false;
+  function Bomb() {
+    if (shouldThrow) {
+      throw new Error('Boom');
+    }
+    return React.createElement('p', null, 'Recovered view');
+  }
+
+  const origConsoleError = console.error;
+  console.error = () => {};
+  try {
+    const boundaryRes = render(
+      React.createElement(ErrorBoundary, {
+        onReset: () => {
+          resetCalled = true;
+        },
+        children: React.createElement(Bomb),
+      })
+    );
+    await assertZeroAxeViolations(boundaryRes.container, 'ErrorBoundary');
+    assert.ok(screen.getByText(/Something bumped off course/i));
+    shouldThrow = false;
+    fireEvent.click(
+      screen.getByRole('button', { name: /Return to Second Compass/i })
+    );
+    assert.equal(resetCalled, true);
+    assert.ok(screen.getByText('Recovered view'));
+    cleanup();
+  } finally {
+    console.error = origConsoleError;
+  }
+
+  let retried = false;
+  let secondaryClicked = false;
+  const errRetryRes = render(
+    React.createElement(ErrorRetry, {
+      message: '{"raw": true}',
+      onRetry: () => {
+        retried = true;
+      },
+      onSecondaryAction: {
+        label: 'Go home',
+        onClick: () => {
+          secondaryClicked = true;
+        },
+      },
+    })
+  );
+  await assertZeroAxeViolations(errRetryRes.container, 'ErrorRetry');
+  assert.ok(screen.getByText(/Gemini is very busy right now/i));
+  fireEvent.click(screen.getByRole('button', { name: /Try again/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Go home/i }));
+  assert.equal(retried, true);
+  assert.equal(secondaryClicked, true);
+  cleanup();
+
+  const loadingRes = render(
+    React.createElement(LoadingState, {
+      title: 'Loading...',
+      subtitle: 'Working on it',
+      messages: ['Step A'],
+    })
+  );
+  await assertZeroAxeViolations(loadingRes.container, 'LoadingState');
+  assert.ok(screen.getByRole('status'));
+  cleanup();
+
+  const skelRes = render(
+    React.createElement(
+      'div',
+      null,
+      React.createElement(PathCardSkeleton, { index: 0, label: 'Scanning' }),
+      React.createElement(WeekRoadmapSkeleton, { weekNumber: 1 })
+    )
+  );
+  await assertZeroAxeViolations(skelRes.container, 'SkeletonCards');
+  assert.ok(screen.getByText(/Planning week 1/i));
+  cleanup();
+
+  const homeEmptyRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(HomeScreen, {
+        topCareer: null,
+        hasQuizMatches: false,
+        roadmap: [],
+        activeWeekNumber: 1,
+        triedTasks: [],
+        isSampleResult: false,
+        onCompleteTask: () => {},
+        onStartTryIt: () => {},
+        onOpenPlan: () => {},
+        onOpenExplore: () => {},
+        onOpenMatches: () => {},
+        onRetakeQuiz: () => {},
+        onOpenTriedEntry: () => {},
+      })
+    )
+  );
+  await assertZeroAxeViolations(homeEmptyRes.container, 'HomeScreen Empty');
+  assert.ok(screen.getByText(/Your calm career home base/i));
+  assert.ok(screen.getByText(/Nothing tried yet/i));
+  cleanup();
+});
+
+test('useExploreActions and useTryItActions handle live fetch, caching, ratings, and error recovery', async () => {
+  const origFetch = globalThis.fetch;
+  let fetchCount = 0;
+
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    fetchCount++;
+    const url = String(input);
+    if (url.endsWith('/api/explore-career')) {
+      return new Response(
+        JSON.stringify({
+          career: {
+            id: 'data-analytics',
+            title: 'Data & Business Analyst',
+            domainLabel: 'Numbers · Stories',
+            dayInTheLife: ['Check metrics', 'Clean CSV', 'Share insights'],
+            realityCheck: {
+              indiaEntrySalary: '₹4–7 LPA',
+              workHours: '40–45 hrs/week',
+              difficulty: 'Easy',
+              disclaimer: 'Estimates, check before deciding.',
+            },
+            skillsNeeded: ['SQL', 'Spreadsheets'],
+            honestChallenge: 'Requires messy sheet patience.',
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.endsWith('/api/try-it-task')) {
+      return new Response(
+        JSON.stringify({
+          task: {
+            careerId: 'data-analytics',
+            careerTitle: 'Data & Business Analyst',
+            taskTitle: 'Spot canteen errors',
+            prompt: 'Find 2 duplicates.',
+            steps: ['Read table', 'Note duplicates'],
+            examplePlaceholder: 'Your note...',
+          },
+        }),
+        { status: 200 }
+      );
+    }
+    if (url.endsWith('/api/try-it-feedback')) {
+      return new Response(
+        JSON.stringify({
+          feedback: 'Sharp eye!',
+          whatWorked: 'You caught duplicate items cleanly.',
+        }),
+        { status: 200 }
+      );
+    }
+    return new Response(JSON.stringify({ error: 'Server busy' }), {
+      status: 503,
+    });
+  }) as typeof fetch;
+
+  try {
+    let latestState: StudentState = createInitialState();
+    let exploreApi: ReturnType<typeof useExploreActions> | null = null;
+    let tryItApi: ReturnType<typeof useTryItActions> | null = null;
+
+    function FeatureHarness() {
+      const [st, setSt] = React.useState<StudentState>(() =>
+        createInitialState()
+      );
+      latestState = st;
+      exploreApi = useExploreActions({
+        exploredCareersById: st.exploredCareersById,
+        answers: st.answers,
+        setState: setSt,
+      });
+      tryItApi = useTryItActions({
+        answers: st.answers,
+        triedTasks: st.triedTasks,
+        setState: setSt,
+      });
+      return React.createElement('div', null, st.stage);
+    }
+
+    const { unmount } = render(React.createElement(FeatureHarness));
+
+    await act(async () => {
+      await exploreApi!.handleSelectExploreCareer('data-analytics');
+    });
+    assert.equal(fetchCount, 1);
+    assert.equal(latestState.activeExploredCareerId, 'data-analytics');
+    assert.ok(latestState.exploredCareersById['data-analytics']);
+
+    // Selecting again uses cache without refetching
+    await act(async () => {
+      await exploreApi!.handleSelectExploreCareer('data-analytics');
+    });
+    assert.equal(fetchCount, 1);
+
+    act(() => {
+      exploreApi!.handleClearExploreCareer();
+    });
+    assert.equal(latestState.activeExploredCareerId, null);
+
+    // Start try-it task, submit answer, rate it, then open saved entry without extra fetch
+    await act(async () => {
+      tryItApi!.handleStartTryIt('data-analytics', 'Data & Business Analyst');
+    });
+    await waitFor(() => {
+      assert.ok(tryItApi!.activeTask);
+    });
+    assert.equal(fetchCount, 2);
+
+    await act(async () => {
+      await tryItApi!.handleSubmitTryItAnswer('Merged Chai rows cleanly');
+    });
+    assert.equal(latestState.triedTasks.length, 1);
+    assert.equal(fetchCount, 3);
+
+    const savedId = latestState.triedTasks[0].id;
+    act(() => {
+      tryItApi!.handleSelectTryItRating(savedId, 'yes');
+    });
+    assert.equal(latestState.triedTasks[0].rating, 'yes');
+
+    act(() => {
+      tryItApi!.closeTryIt();
+      tryItApi!.handleOpenSavedTryIt(latestState.triedTasks[0]);
+    });
+    assert.equal(tryItApi!.tryItOpen, true);
+    assert.equal(fetchCount, 3);
+
+    unmount();
+  } finally {
+    globalThis.fetch = origFetch;
+    cleanup();
+  }
+});
+
+test('WelcomeScreen rotates compass bearing on step hover, removes duplicate disclaimer, and passes axe audit', async () => {
+  const { container } = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(WelcomeScreen, {
+        onStartDiscover: () => {},
+        onTryDemo: () => {},
+        onOpenAsk: () => {},
+      })
+    )
+  );
+
+  await assertZeroAxeViolations(container, 'WelcomeScreen');
+  assert.ok(screen.getByText('Sample career preview'));
+  assert.ok(screen.getByText('Bearing 38°'));
+
+  const step3Btn = screen
+    .getByText('Get a 4-week starter roadmap')
+    .closest('button')!;
+  fireEvent.mouseEnter(step3Btn);
+  assert.ok(screen.getByText('Bearing 212°'));
+
+  fireEvent.mouseLeave(step3Btn);
+  assert.ok(screen.getByText('Bearing 38°'));
+});
+
+test('AgentWeekChecklist displays weekly time budget and celebratory completion banner when all tasks are done', async () => {
+  const chosenPath = SAMPLE_CAREER_PATHS[0];
+  const week = getSampleRoadmapForPath(chosenPath.id)[0];
+  const allDoneWeek = {
+    ...week,
+    tasks: week.tasks.map((t) => ({ ...t, done: true })),
+  };
+
+  const { AgentWeekChecklist } =
+    await import('../src/components/AgentWeekChecklist.tsx');
+
+  const { container } = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(AgentWeekChecklist, {
+        roadmap: [allDoneWeek],
+        activeWeek: allDoneWeek,
+        loadingWeeks: [],
+        honestMode: false,
+        isAdapting: false,
+        adaptError: null,
+        latestAdaptation: null,
+        onSelectWeek: () => {},
+        onToggleTask: () => {},
+        onAdaptNextWeek: () => {},
+        onRetryAdapt: () => {},
+      })
+    )
+  );
+
+  await assertZeroAxeViolations(container, 'AgentWeekChecklist Complete');
+  assert.ok(screen.getByText(/Weekly time budget:/i));
+  assert.ok(
+    screen.getByText(/Week 1 complete — ready to adapt your next step/i)
+  );
+});
+
+test('App stage navigation skips hidden/aria-hidden headings and focuses the newly visible heading', async () => {
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: 'Offline' }), {
+      status: 503,
+    })) as typeof fetch;
+
+  try {
+    const appRes = render(React.createElement(App));
+    await waitFor(() => assert.match(document.title, /Second Compass/));
+
+    // Inject an offscreen hidden heading inside main to verify focus skips it
+    const mainEl = appRes.container.querySelector('main')!;
+    const hiddenWrapper = document.createElement('div');
+    hiddenWrapper.setAttribute('aria-hidden', 'true');
+    const hiddenH1 = document.createElement('h1');
+    hiddenH1.textContent = 'Hidden offscreen heading';
+    hiddenWrapper.appendChild(hiddenH1);
+    mainEl.prepend(hiddenWrapper);
+
+    const askBtn = screen.getByRole('button', {
+      name: /Open Doubt Decoder/i,
+    });
+    fireEvent.click(askBtn);
+
+    await waitFor(() => {
+      assert.match(document.title, /Ask & Doubt Decoder/);
+    });
+    await waitFor(() => {
+      assert.notEqual(document.activeElement, hiddenH1);
+      assert.equal(document.activeElement?.tagName, 'H1');
+      assert.match(
+        document.activeElement?.textContent ?? '',
+        /Get quick answers or sort out messy doubts/i
+      );
+    });
+  } finally {
+    globalThis.fetch = origFetch;
+    cleanup();
+  }
+});
+
+test('OpportunitiesPanel renders grounded hackathons/internships with verified sources and passes axe audit', async () => {
+  const { OpportunitiesPanel } =
+    await import('../src/components/OpportunitiesPanel.tsx');
+  const { getSampleOpportunitiesForCareer } =
+    await import('../src/data/demoSample.ts');
+
+  const sample = {
+    ...getSampleOpportunitiesForCareer('Creative Technologist & UI Engineer'),
+    usedLiveSearch: true,
+    verifiedSources: [
+      {
+        title: 'Devfolio Hackathons',
+        url: 'https://devfolio.co/hackathons',
+      },
+    ],
+  };
+
+  let prepClickedTitle = '';
+  const { container } = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(OpportunitiesPanel, {
+        careerKey: 'ui-ux-frontend-engineering',
+        careerTitle: 'Creative Technologist & UI Engineer',
+        opportunitiesByKey: {
+          'ui-ux-frontend-engineering:all': sample,
+        },
+        isLoading: false,
+        error: null,
+        onLoadOpportunities: () => {},
+        onAskPrep: (opp) => {
+          prepClickedTitle = opp.title;
+        },
+      })
+    )
+  );
+
+  await assertZeroAxeViolations(container, 'OpportunitiesPanel');
+  assert.ok(screen.getByText(/MLH Beginner-Friendly Weekend Hackathons/i));
+  assert.ok(screen.getByText(/Web sources verified via Google Search/i));
+  assert.ok(screen.getByText('Devfolio Hackathons'));
+
+  const prepButtons = screen.getAllByRole('button', {
+    name: /Ask Agent how to prep/i,
+  });
+  fireEvent.click(prepButtons[0]);
+  assert.equal(prepClickedTitle, 'MLH Beginner-Friendly Weekend Hackathons');
+});

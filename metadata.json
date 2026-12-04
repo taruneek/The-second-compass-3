@@ -1,0 +1,6 @@
+{
+  "name": "Second Compass",
+  "description": "An AI career companion for first-year engineering students who feel unsure about their career direction. Powered by Gemini.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
