@@ -333,3 +333,24 @@ export async function findOpportunities(
   );
   return data.result;
 }
+
+export async function submitHelpfulFeedback(params: {
+  targetType: 'path' | 'roadmap_week' | 'doubt' | 'app';
+  targetId: string;
+  rating: 'up' | 'down';
+  comment?: string;
+}): Promise<{ ok: boolean }> {
+  const cleanComment = params.comment
+    ? sanitizeText(params.comment, 300)
+    : undefined;
+  return postJson<{ ok: boolean }>(
+    '/api/feedback',
+    {
+      targetType: params.targetType,
+      targetId: sanitizeText(params.targetId, 80) || 'general',
+      rating: params.rating,
+      ...(cleanComment ? { comment: cleanComment } : {}),
+    },
+    'feedback'
+  );
+}

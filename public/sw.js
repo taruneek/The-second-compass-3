@@ -1,6 +1,7 @@
-const SHELL_CACHE = 'second-compass-shell-v1';
+const SHELL_CACHE = 'second-compass-shell-v2';
 const STATIC_PRECACHE_URLS = [
   '/',
+  '/offline.html',
   '/manifest.json',
   '/icon.svg',
   '/pwa-192x192.png',
@@ -62,12 +63,13 @@ self.addEventListener('fetch', (event) => {
   // Never cache API calls or health checks
   if (
     url.pathname.startsWith('/api/') ||
+    url.pathname === '/health' ||
     url.pathname === '/healthz'
   ) {
     return;
   }
 
-  // Navigation requests: network-first with cached shell fallback for unstable campus Wi-Fi
+  // Navigation requests: network-first with cached shell or offline.html fallback
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
@@ -82,14 +84,18 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(async () => {
-          const cached = await caches.match('/');
-          return (
-            cached ||
-            new Response('Offline — open Second Compass when connected.', {
-              status: 503,
-              headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-            })
-          );
+          const cachedShell = await caches.match('/');
+          if (cachedShell) {
+            return cachedShell;
+          }
+          const cachedOffline = await caches.match('/offline.html');
+          if (cachedOffline) {
+            return cachedOffline;
+          }
+          return new Response('Offline — open Second Compass when connected.', {
+            status: 503,
+            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          });
         })
     );
     return;

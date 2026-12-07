@@ -128,9 +128,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
   .animate-compass-search,
   .animate-fade-slide,
-  .animate-celebrate {
+  .animate-celebrate,
+  .animate-spin,
+  .animate-pulse {
     animation: none;
   }
   .card-interactive,

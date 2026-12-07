@@ -5,6 +5,7 @@ import {
   type Response,
 } from 'express';
 import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import type { GeminiAttemptLog, GeminiClientFactory } from '../gemini.ts';
 import { getClientIp } from '../middleware/security.ts';
 import { formatFocusedSnapshot } from '../prompts.ts';
@@ -23,6 +24,7 @@ export interface RoadmapRouterDeps {
   getClient: GeminiClientFactory;
   cache: AsyncCache<unknown>;
   limiter: RequestHandler;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
 }
@@ -75,6 +77,7 @@ async function handleWeekStream(
       canonicalPath,
       weekNumber,
       weekOneContext,
+      dailyLimiter: deps.dailyLimiter,
       retryDelaysMs: deps.retryDelaysMs,
       sse,
       debugLogs,
@@ -124,6 +127,7 @@ async function handleSingleWeek(
       canonicalPath,
       weekNumber,
       weekOneContext,
+      dailyLimiter: deps.dailyLimiter,
       retryDelaysMs: deps.retryDelaysMs,
       debugLogs,
     });
@@ -182,6 +186,7 @@ async function handleBatchWeeks(
       canonicalPath,
       weekNumber: 1,
       weekOneContext: '',
+      dailyLimiter: deps.dailyLimiter,
       retryDelaysMs: deps.retryDelaysMs,
       debugLogs,
     });
@@ -196,6 +201,7 @@ async function handleBatchWeeks(
           canonicalPath,
           weekNumber,
           weekOneContext,
+          dailyLimiter: deps.dailyLimiter,
           retryDelaysMs: deps.retryDelaysMs,
           debugLogs,
         })

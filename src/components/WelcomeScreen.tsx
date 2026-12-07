@@ -111,7 +111,9 @@ export function WelcomeScreen({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-[#566661]">
-              <span>Takes ~2 minutes · Private to this browser</span>
+              <span>
+                Takes about 3 minutes · Answers stay on your device, never sold
+              </span>
               <button
                 type="button"
                 onClick={onOpenAsk}

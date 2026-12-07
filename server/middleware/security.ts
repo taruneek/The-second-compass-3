@@ -224,6 +224,7 @@ export interface RateLimitOverrides {
   exploreMax?: number;
   tryItMax?: number;
   opportunitiesMax?: number;
+  feedbackMax?: number;
   redisUrl?: string;
 }
 
@@ -235,6 +236,7 @@ export interface RouteRateLimiters {
   exploreLimiter: RequestHandler;
   tryItLimiter: RequestHandler;
   opportunitiesLimiter: RequestHandler;
+  feedbackLimiter: RequestHandler;
 }
 
 export function createRouteRateLimiters(
@@ -290,6 +292,11 @@ export function createRouteRateLimiters(
       'opportunities',
       overrides?.opportunitiesMax ?? 18,
       'Too many opportunity search requests right now. Please pause briefly and try again.'
+    ),
+    feedbackLimiter: makeLimiter(
+      'feedback',
+      overrides?.feedbackMax ?? 30,
+      'Too many feedback submissions right now. Thank you—please wait a moment.'
     ),
   };
 }

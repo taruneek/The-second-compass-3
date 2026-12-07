@@ -13,6 +13,7 @@ import {
 } from '@testing-library/react';
 
 import App from '../src/App.tsx';
+import { AboutPrivacyModal } from '../src/components/AboutPrivacyModal.tsx';
 import { AskHubView } from '../src/components/AskHubView.tsx';
 import { BottomNav } from '../src/components/BottomNav.tsx';
 import { CareerAgentDashboard } from '../src/components/CareerAgentDashboard.tsx';
@@ -23,6 +24,7 @@ import { DoubtDecoder } from '../src/components/DoubtDecoder.tsx';
 import { ErrorBoundary } from '../src/components/ErrorBoundary.tsx';
 import { ErrorRetry } from '../src/components/ErrorRetry.tsx';
 import { ExploreView } from '../src/components/ExploreView.tsx';
+import { HelpfulFeedback } from '../src/components/HelpfulFeedback.tsx';
 import { HomeScreen } from '../src/components/HomeScreen.tsx';
 import { LoadingState } from '../src/components/LoadingState.tsx';
 import { MyCompassCard } from '../src/components/MyCompassCard.tsx';
@@ -1920,4 +1922,180 @@ test('useCompassApp handleAddSkillToWeek prevents duplicate tasks when called tw
 
   unmount();
   cleanup();
+});
+
+test('HelpfulFeedback submits thumbs rating + optional note cleanly and passes axe audit', async () => {
+  const originalFetch = globalThis.fetch;
+  const sentPayloads: Array<Record<string, unknown>> = [];
+
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sentPayloads.push(JSON.parse(String(init?.body ?? '{}')));
+    return new Response(JSON.stringify({ ok: true }), { status: 201 });
+  }) as typeof fetch;
+
+  try {
+    const { container } = render(
+      React.createElement(
+        'main',
+        null,
+        React.createElement(HelpfulFeedback, {
+          targetType: 'path',
+          targetId: 'creative-tech',
+          label: 'Is this path match helpful?',
+        })
+      )
+    );
+
+    await assertZeroAxeViolations(container, 'HelpfulFeedback initial');
+
+    const upBtn = screen.getByRole('button', {
+      name: /Helpful \(thumbs up\)/i,
+    });
+    fireEvent.click(upBtn);
+    await waitFor(() =>
+      assert.equal(upBtn.getAttribute('aria-pressed'), 'true')
+    );
+
+    const noteInput = screen.getByLabelText(/Optional note/i);
+    fireEvent.change(noteInput, {
+      target: { value: 'Matched my weekend hobbies!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Send feedback/i }));
+
+    await waitFor(() =>
+      assert.ok(screen.getByText(/your feedback helps improve/i))
+    );
+    assert.equal(sentPayloads.length, 2);
+    assert.equal(sentPayloads[1].comment, 'Matched my weekend hobbies!');
+    await assertZeroAxeViolations(container, 'HelpfulFeedback submitted');
+  } finally {
+    globalThis.fetch = originalFetch;
+    cleanup();
+  }
+});
+
+test('AboutPrivacyModal displays Draft privacy notice, Export/Import/Delete data actions, and general feedback', async () => {
+  let deleted = false;
+  let exportedFile = '';
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+  const origAnchorClick = dom.window.HTMLAnchorElement.prototype.click;
+
+  URL.createObjectURL = (() => 'blob:export') as typeof URL.createObjectURL;
+  URL.revokeObjectURL = (() => {}) as typeof URL.revokeObjectURL;
+  dom.window.HTMLAnchorElement.prototype.click = function (
+    this: HTMLAnchorElement
+  ) {
+    exportedFile = this.download;
+  };
+
+  try {
+    const state = createInitialState();
+    const { container } = render(
+      React.createElement(AboutPrivacyModal, {
+        open: true,
+        onClose: () => {},
+        fullState: state,
+        onImportState: () => {},
+        onDeleteData: () => {
+          deleted = true;
+        },
+      })
+    );
+
+    assert.ok(screen.getByText(/Draft — needs legal review/i));
+    await assertZeroAxeViolations(container, 'AboutPrivacyModal full');
+
+    fireEvent.click(screen.getByRole('button', { name: /Export my data/i }));
+    assert.equal(exportedFile, 'second-compass-backup.json');
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete my data/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Yes, delete all/i }));
+    assert.equal(deleted, true);
+  } finally {
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
+    dom.window.HTMLAnchorElement.prototype.click = origAnchorClick;
+    cleanup();
+  }
+});
+
+test('App renders 404 NotFoundView on unknown paths, returns to app root on click, and passes axe audit', async () => {
+  dom.window.localStorage.clear();
+  dom.window.history.pushState({}, '', '/non-existent-page');
+
+  const appRes = render(React.createElement(App));
+  await waitFor(() => assert.match(document.title, /Page not found \(404\)/));
+  assert.ok(
+    screen.getByRole('heading', { name: /This route isn't on the map/i })
+  );
+  await assertZeroAxeViolations(appRes.container, 'NotFoundView');
+
+  fireEvent.click(
+    screen.getByRole('button', { name: /Back to Second Compass/i })
+  );
+  await waitFor(() => assert.equal(dom.window.location.pathname, '/'));
+  assert.ok(screen.getByText(/Not sure where engineering/i));
+
+  appRes.unmount();
+  cleanup();
+});
+
+test('ErrorBoundary recovers via Reset & Start Over and ErrorRetry invokes retry and secondary callbacks', async () => {
+  let retried = false;
+  let secondaryClicked = false;
+
+  const { container } = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(ErrorRetry, {
+        message: 'Temporary issue loading roadmap.',
+        onRetry: () => {
+          retried = true;
+        },
+        onSecondaryAction: {
+          label: 'Use sample',
+          onClick: () => {
+            secondaryClicked = true;
+          },
+        },
+      })
+    )
+  );
+
+  await assertZeroAxeViolations(container, 'ErrorRetry');
+  fireEvent.click(screen.getByRole('button', { name: /Try again/i }));
+  fireEvent.click(screen.getByRole('button', { name: /Use sample/i }));
+  assert.equal(retried, true);
+  assert.equal(secondaryClicked, true);
+  cleanup();
+
+  // ErrorBoundary catches render exception cleanly
+  const origConsoleError = console.error;
+  console.error = () => {};
+  let resetCalled = false;
+
+  function Boom(): React.ReactElement {
+    throw new Error('Synthetic render crash');
+  }
+
+  try {
+    render(
+      React.createElement(ErrorBoundary, {
+        onReset: () => {
+          resetCalled = true;
+        },
+        children: React.createElement(Boom),
+      })
+    );
+    assert.ok(screen.getByText(/Something bumped off course/i));
+    fireEvent.click(
+      screen.getByRole('button', { name: /Return to Second Compass/i })
+    );
+    assert.equal(resetCalled, true);
+  } finally {
+    console.error = origConsoleError;
+    cleanup();
+  }
 });

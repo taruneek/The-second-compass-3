@@ -18,6 +18,9 @@ function notifyListeners() {
 export function recordGeminiAttemptLogs(
   logs: GeminiCallAttemptLog[] | undefined | null
 ): void {
+  if (import.meta.env && !import.meta.env.DEV) {
+    return;
+  }
   if (!Array.isArray(logs) || logs.length === 0) {
     return;
   }

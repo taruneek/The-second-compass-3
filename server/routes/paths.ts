@@ -5,6 +5,7 @@ import {
   type Response,
 } from 'express';
 import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import type { GeminiAttemptLog, GeminiClientFactory } from '../gemini.ts';
 import { getClientIp } from '../middleware/security.ts';
 import {
@@ -22,6 +23,7 @@ export interface PathsRouterDeps {
   getClient: GeminiClientFactory;
   cache: AsyncCache<unknown>;
   limiter: RequestHandler;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
 }
@@ -67,6 +69,7 @@ async function handleSuggestPathsStream(
       ai: deps.getClient(),
       answers,
       clientIp: getClientIp(req),
+      dailyLimiter: deps.dailyLimiter,
       retryDelaysMs: deps.retryDelaysMs,
       sse,
       debugLogs,
@@ -112,6 +115,7 @@ async function handleSuggestPaths(
       ai: deps.getClient(),
       answers,
       clientIp: getClientIp(req),
+      dailyLimiter: deps.dailyLimiter,
       retryDelaysMs: deps.retryDelaysMs,
       debugLogs,
     });

@@ -4,6 +4,7 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
+import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -13,6 +14,7 @@ import {
 import { getClientIp } from '../middleware/security.ts';
 import { normalizeWeekObj } from '../normalizers.ts';
 import { ADAPT_WEEK_SCHEMA } from '../prompts.ts';
+import { buildSafeAgentChatReply, detectDistressSignal } from '../safety.ts';
 import {
   buildAdaptWeekPrompt,
   buildAgentChatPrompts,
@@ -28,6 +30,7 @@ import { safeParseJson, sanitizeText } from '../../src/utils/sanitize.ts';
 export interface AgentRouterDeps {
   getClient: GeminiClientFactory;
   limiter: RequestHandler;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
 }
@@ -70,6 +73,7 @@ async function handleAdaptWeek(
       {
         feature: 'agent-plan',
         clientIp: getClientIp(req),
+        dailyLimiter: deps.dailyLimiter,
         onAttemptLog: (log) => debugLogs.push(log),
       }
     );
@@ -124,6 +128,16 @@ async function handleAgentChat(
   const debugLogs: GeminiAttemptLog[] = [];
   try {
     const validated = validateAgentChatBody(req.body);
+    if (detectDistressSignal(validated.rawMessage)) {
+      const safeReply = buildSafeAgentChatReply();
+      res.json(
+        includeDebug
+          ? { reply: safeReply, safetyTriggered: true, debugLogs }
+          : { reply: safeReply, safetyTriggered: true }
+      );
+      return;
+    }
+
     const { systemInstruction, fullPrompt } = buildAgentChatPrompts(validated);
 
     const ai = deps.getClient();
@@ -142,6 +156,7 @@ async function handleAgentChat(
       {
         feature: 'agent-chat',
         clientIp: getClientIp(req),
+        dailyLimiter: deps.dailyLimiter,
         onAttemptLog: (log) => debugLogs.push(log),
       }
     );

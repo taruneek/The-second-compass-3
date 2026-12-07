@@ -1589,3 +1589,148 @@ test('POST /api/find-opportunities in production omits debugLogs on live & cache
     );
   }
 });
+
+test('GET /health returns ok, distress inputs trigger India helpline escalation without calling Gemini, dailyCallCap returns 429, and POST /api/feedback validates & stores feedback', async () => {
+  const feedbackRecords: Array<{
+    targetType: string;
+    targetId: string;
+    rating: string;
+    comment: string;
+    createdAt: string;
+  }> = [];
+  let geminiCalls = 0;
+
+  const app = createApp({
+    isDev: false,
+    requireOrigin: false,
+    dailyCallCap: 1,
+    retryDelaysMs: [1],
+    cache: new TtlLruCache<unknown>({ maxEntries: 20, ttlMs: 60_000 }),
+    feedbackStore: {
+      record(entry) {
+        feedbackRecords.push(entry);
+      },
+      getAll() {
+        return feedbackRecords as never;
+      },
+    },
+    getClient: () => ({
+      models: {
+        generateContent: (async () => {
+          geminiCalls++;
+          return {
+            text: 'Normal non-crisis career advice response.',
+          } as never;
+        }) as GeminiLikeClient['models']['generateContent'],
+        generateContentStream: (async () => {
+          throw new Error('Unused');
+        }) as GeminiLikeClient['models']['generateContentStream'],
+      },
+    }),
+  });
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. /health and /api/health work cleanly
+    for (const path of ['/health', '/api/health']) {
+      const hRes = await fetch(`${baseUrl}${path}`);
+      assert.equal(hRes.status, 200);
+      const hJson = (await hRes.json()) as { ok: boolean; uptimeSec: number };
+      assert.equal(hJson.ok, true);
+    }
+
+    // 2. Doubt Decoder distress triggers safety helpline without calling Gemini
+    const crisisDoubtRes = await fetch(`${baseUrl}/api/decode-doubt`, {
+      method: 'POST',
+      headers: VALID_HEADERS,
+      body: JSON.stringify({
+        selectedCards: [],
+        messyText: 'I feel hopeless about everything and want to die',
+        answers: DEMO_STUDENT_ANSWERS,
+      }),
+    });
+    assert.equal(crisisDoubtRes.status, 200);
+    const crisisDoubtJson = (await crisisDoubtRes.json()) as {
+      safetyTriggered?: boolean;
+      decoded: { honestAnswer: string; followUps: string[] };
+    };
+    assert.equal(crisisDoubtJson.safetyTriggered, true);
+    assert.match(crisisDoubtJson.decoded.honestAnswer, /14416/);
+    assert.equal(crisisDoubtJson.decoded.followUps.length, 0);
+    assert.equal(geminiCalls, 0);
+
+    // 3. Agent chat distress triggers safety helpline without calling Gemini
+    const crisisChatRes = await fetch(`${baseUrl}/api/agent-chat`, {
+      method: 'POST',
+      headers: VALID_HEADERS,
+      body: JSON.stringify({
+        answers: DEMO_STUDENT_ANSWERS,
+        message: 'I do not want to live anymore',
+      }),
+    });
+    assert.equal(crisisChatRes.status, 200);
+    const crisisChatJson = (await crisisChatRes.json()) as {
+      safetyTriggered?: boolean;
+      reply: string;
+    };
+    assert.equal(crisisChatJson.safetyTriggered, true);
+    assert.match(crisisChatJson.reply, /14416/);
+    assert.equal(geminiCalls, 0);
+
+    // 4. First normal Gemini call consumes the 1-call daily cap; second hits 429 capacity message
+    const firstNormalRes = await fetch(`${baseUrl}/api/agent-chat`, {
+      method: 'POST',
+      headers: VALID_HEADERS,
+      body: JSON.stringify({
+        answers: DEMO_STUDENT_ANSWERS,
+        message: 'How should I start CSS layout?',
+      }),
+    });
+    assert.equal(firstNormalRes.status, 200);
+    assert.equal(geminiCalls, 1);
+
+    const cappedRes = await fetch(`${baseUrl}/api/agent-chat`, {
+      method: 'POST',
+      headers: VALID_HEADERS,
+      body: JSON.stringify({
+        answers: DEMO_STUDENT_ANSWERS,
+        message: 'And what next?',
+      }),
+    });
+    assert.equal(cappedRes.status, 429);
+    const cappedJson = (await cappedRes.json()) as { error: string };
+    assert.match(cappedJson.error, /at capacity right now/i);
+    assert.equal(geminiCalls, 1);
+
+    // 5. POST /api/feedback validates and stores anonymous feedback
+    const badFb = await fetch(`${baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: VALID_HEADERS,
+      body: JSON.stringify({ targetType: 'bad', rating: 'up' }),
+    });
+    assert.equal(badFb.status, 400);
+
+    const okFb = await fetch(`${baseUrl}/api/feedback`, {
+      method: 'POST',
+      headers: VALID_HEADERS,
+      body: JSON.stringify({
+        targetType: 'doubt',
+        targetId: 'd-42',
+        rating: 'up',
+        comment: 'Really honest answer.',
+      }),
+    });
+    assert.equal(okFb.status, 201);
+    assert.equal(feedbackRecords.length, 1);
+    assert.equal(feedbackRecords[0].targetType, 'doubt');
+    assert.equal(feedbackRecords[0].rating, 'up');
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve()))
+    );
+  }
+});

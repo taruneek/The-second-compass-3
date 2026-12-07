@@ -1,3 +1,4 @@
+import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -35,6 +36,7 @@ export async function generateSuggestedPathsStream(params: {
   ai: GeminiLikeClient;
   answers: ValidatedAnswers;
   clientIp: string;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   sse: SseChannel;
   debugLogs: GeminiAttemptLog[];
@@ -118,6 +120,7 @@ export async function generateSuggestedPathsStream(params: {
     {
       feature: 'paths',
       clientIp: params.clientIp,
+      dailyLimiter: params.dailyLimiter,
       onAttemptLog: (log) => {
         params.debugLogs.push(log);
         if (includeDebug) {
@@ -134,6 +137,7 @@ export async function generateSuggestedPathsBatch(params: {
   ai: GeminiLikeClient;
   answers: ValidatedAnswers;
   clientIp: string;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   debugLogs: GeminiAttemptLog[];
 }) {
@@ -155,6 +159,7 @@ export async function generateSuggestedPathsBatch(params: {
     {
       feature: 'paths',
       clientIp: params.clientIp,
+      dailyLimiter: params.dailyLimiter,
       onAttemptLog: (log) => params.debugLogs.push(log),
     }
   );

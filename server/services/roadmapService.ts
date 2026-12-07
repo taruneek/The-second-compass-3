@@ -1,4 +1,5 @@
 import type { Request } from 'express';
+import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -38,6 +39,7 @@ export async function generateSingleWeek(params: {
   canonicalPath: CanonicalPathKey;
   weekNumber: number;
   weekOneContext: string;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   debugLogs: GeminiAttemptLog[];
 }) {
@@ -68,6 +70,7 @@ export async function generateSingleWeek(params: {
     {
       feature: `roadmap-week-${params.weekNumber}`,
       clientIp: params.clientIp,
+      dailyLimiter: params.dailyLimiter,
       onAttemptLog: (log) => params.debugLogs.push(log),
     }
   );
@@ -89,6 +92,7 @@ export async function streamSingleWeek(params: {
   canonicalPath: CanonicalPathKey;
   weekNumber: number;
   weekOneContext: string;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   sse: SseChannel;
   debugLogs: GeminiAttemptLog[];
@@ -157,6 +161,7 @@ export async function streamSingleWeek(params: {
     {
       feature: `roadmap-week-${params.weekNumber}`,
       clientIp: params.clientIp,
+      dailyLimiter: params.dailyLimiter,
       onAttemptLog: (log) => {
         params.debugLogs.push(log);
         if (includeDebug) {

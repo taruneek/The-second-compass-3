@@ -6,6 +6,10 @@ import {
   MAX_CONCURRENT_TOTAL,
 } from './concurrency.ts';
 import {
+  defaultDailyGeminiLimiter,
+  type DailyGeminiCallLimiter,
+} from './dailyQuota.ts';
+import {
   extractRawErrorDetails,
   extractSafeError,
   FRIENDLY_BUSY_MESSAGE,
@@ -69,6 +73,7 @@ export interface RetryExecutionOptions {
   timeoutMs?: number;
   totalDeadlineMs?: number;
   bypassSemaphore?: boolean;
+  dailyLimiter?: DailyGeminiCallLimiter;
   onAttemptLog?: (log: GeminiAttemptLog) => void;
 }
 
@@ -171,6 +176,9 @@ export async function generateWithResilientRetries<T>(
       const startedAt = Date.now();
 
       try {
+        const dailyLimiter = options.dailyLimiter ?? defaultDailyGeminiLimiter;
+        dailyLimiter.consumeOrThrow();
+
         const executeAttempt = () =>
           runWithTimeout(runForModel(modelName), attemptTimeoutMs, feature);
 

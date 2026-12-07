@@ -3,6 +3,11 @@ import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
 import { serverResponseCache, type AsyncCache } from './cache.ts';
 import {
+  DailyGeminiCallLimiter,
+  defaultDailyGeminiLimiter,
+  parseDailyCallCap,
+} from './dailyQuota.ts';
+import {
   GEMINI_ATTEMPT_TIMEOUT_MS,
   geminiSemaphore,
   getGeminiClient,
@@ -20,6 +25,7 @@ import {
 import { createAgentRouter } from './routes/agent.ts';
 import { createDoubtRouter } from './routes/doubt.ts';
 import { createExploreRouter } from './routes/explore.ts';
+import { createFeedbackRouter, type FeedbackStore } from './routes/feedback.ts';
 import { createOpportunitiesRouter } from './routes/opportunities.ts';
 import { createPathsRouter } from './routes/paths.ts';
 import { createRoadmapRouter } from './routes/roadmap.ts';
@@ -33,6 +39,9 @@ export interface CreateAppOptions {
   cache?: AsyncCache<unknown>;
   rateLimitOverrides?: RateLimitOverrides;
   retryDelaysMs?: number[];
+  dailyCallCap?: number;
+  dailyLimiter?: DailyGeminiCallLimiter;
+  feedbackStore?: FeedbackStore;
 }
 
 function tokensMatch(provided: string | undefined, expected: string): boolean {
@@ -54,6 +63,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const getClient = options.getClient ?? getGeminiClient;
   const cache = options.cache ?? serverResponseCache;
   const limiters = createRouteRateLimiters(options.rateLimitOverrides);
+  const dailyLimiter =
+    options.dailyLimiter ??
+    (options.dailyCallCap !== undefined
+      ? new DailyGeminiCallLimiter(options.dailyCallCap)
+      : process.env.GEMINI_DAILY_CALL_CAP !== undefined
+        ? new DailyGeminiCallLimiter(
+            parseDailyCallCap(process.env.GEMINI_DAILY_CALL_CAP)
+          )
+        : defaultDailyGeminiLimiter);
 
   const app = express();
   app.set('trust proxy', 1);
@@ -79,6 +97,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
       uptimeSec: Math.round(process.uptime()),
     });
   };
+  app.get('/health', handleHealthz);
+  app.get('/api/health', handleHealthz);
   app.get('/healthz', handleHealthz);
   app.get('/api/healthz', handleHealthz);
 
@@ -131,6 +151,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       getClient,
       cache,
       limiter: limiters.pathsLimiter,
+      dailyLimiter,
       retryDelaysMs: options.retryDelaysMs,
       includeDebug: isDev,
     })
@@ -142,6 +163,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       getClient,
       cache,
       limiter: limiters.roadmapLimiter,
+      dailyLimiter,
       retryDelaysMs: options.retryDelaysMs,
       includeDebug: isDev,
     })
@@ -152,6 +174,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
     createAgentRouter({
       getClient,
       limiter: limiters.agentLimiter,
+      dailyLimiter,
       retryDelaysMs: options.retryDelaysMs,
       includeDebug: isDev,
     })
@@ -162,6 +185,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
     createDoubtRouter({
       getClient,
       limiter: limiters.doubtLimiter,
+      dailyLimiter,
       retryDelaysMs: options.retryDelaysMs,
       includeDebug: isDev,
     })
@@ -173,6 +197,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       getClient,
       cache,
       limiter: limiters.exploreLimiter,
+      dailyLimiter,
       retryDelaysMs: options.retryDelaysMs,
       includeDebug: isDev,
     })
@@ -184,6 +209,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
       getClient,
       cache,
       limiter: limiters.tryItLimiter,
+      dailyLimiter,
       retryDelaysMs: options.retryDelaysMs,
       includeDebug: isDev,
     })
@@ -194,8 +220,17 @@ export function createApp(options: CreateAppOptions = {}): Express {
       getClient,
       cache,
       limiter: limiters.opportunitiesLimiter,
+      dailyLimiter,
       retryDelaysMs: options.retryDelaysMs,
       includeDebug: isDev,
+    })
+  );
+
+  app.use(
+    '/api',
+    createFeedbackRouter({
+      limiter: limiters.feedbackLimiter,
+      store: options.feedbackStore,
     })
   );
 

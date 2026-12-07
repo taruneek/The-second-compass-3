@@ -5,6 +5,7 @@ import {
   type Response,
 } from 'express';
 import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -36,6 +37,7 @@ export interface TryItRouterDeps {
   getClient: GeminiClientFactory;
   cache: AsyncCache<unknown>;
   limiter: RequestHandler;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
 }
@@ -124,6 +126,7 @@ export function createTryItRouter(deps: TryItRouterDeps): Router {
           {
             feature: 'try-it-task',
             clientIp: getClientIp(req),
+            dailyLimiter: deps.dailyLimiter,
             onAttemptLog: (log) => debugLogs.push(log),
           }
         );
@@ -198,6 +201,7 @@ export function createTryItRouter(deps: TryItRouterDeps): Router {
           {
             feature: 'try-it-feedback',
             clientIp: getClientIp(req),
+            dailyLimiter: deps.dailyLimiter,
             onAttemptLog: (log) => debugLogs.push(log),
           }
         );

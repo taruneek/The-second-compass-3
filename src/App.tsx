@@ -5,12 +5,21 @@ import { ConfirmModal } from './components/ConfirmModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FloatingAskButton } from './components/FloatingAskButton';
 import { Header } from './components/Header';
+import { NotFoundView } from './components/NotFoundView';
 import { SmartAgentDrawer } from './components/SmartAgentDrawer';
 import { TryItModal } from './components/TryItModal';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { useCompassApp } from './hooks/useCompassApp';
 import type { AppStage } from './types/career';
 import { usePwaInstallAndOffline } from './utils/pwa';
+
+function isUnknownAppPath(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const path = window.location.pathname;
+  return path !== '' && path !== '/' && path !== '/index.html';
+}
 
 const HomeScreen = lazy(() =>
   import('./components/HomeScreen').then((m) => ({ default: m.HomeScreen }))
@@ -157,13 +166,37 @@ export default function App() {
     'careers'
   );
   const [aboutPrivacyOpen, setAboutPrivacyOpen] = useState(false);
+  const [aboutSection, setAboutSection] = useState<'about' | 'feedback'>(
+    'about'
+  );
+  const [isNotFound, setIsNotFound] = useState<boolean>(() =>
+    isUnknownAppPath()
+  );
   const { canInstall, isOffline, promptInstall } = usePwaInstallAndOffline();
   const mainRef = useRef<HTMLElement | null>(null);
   const prevStageRef = useRef<AppStage>(state.stage);
 
   useEffect(() => {
-    document.title = STAGE_TITLES[state.stage];
-  }, [state.stage]);
+    const onPopState = () => {
+      setIsNotFound(isUnknownAppPath());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    document.title = isNotFound
+      ? 'Page not found (404) — Second Compass'
+      : STAGE_TITLES[state.stage];
+  }, [isNotFound, state.stage]);
+
+  const handleReturnFromNotFound = () => {
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      window.history.pushState({}, '', '/');
+    }
+    setIsNotFound(false);
+    handleNavigate(hasProgress ? 'home' : 'welcome');
+  };
 
   useEffect(() => {
     if (prevStageRef.current === state.stage) {
@@ -316,275 +349,298 @@ export default function App() {
 
         <main ref={mainRef} tabIndex={-1} className="flex-1 focus:outline-none">
           <Suspense fallback={<ViewFallback />}>
-            {state.stage === 'welcome' && (
-              <WelcomeScreen
-                onStartDiscover={() => handleNavigate('discover')}
-                onTryDemo={handleTryDemo}
-                onOpenAsk={() => handleNavigate('ask')}
-              />
-            )}
+            {isNotFound ? (
+              <NotFoundView onGoHome={handleReturnFromNotFound} />
+            ) : (
+              <>
+                {state.stage === 'welcome' && (
+                  <WelcomeScreen
+                    onStartDiscover={() => handleNavigate('discover')}
+                    onTryDemo={handleTryDemo}
+                    onOpenAsk={() => handleNavigate('ask')}
+                  />
+                )}
 
-            {state.stage === 'home' && (
-              <HomeScreen
-                topCareer={chosenPath}
-                hasQuizMatches={state.suggestedPaths.length > 0}
-                roadmap={state.roadmap}
-                activeWeekNumber={state.activeWeekNumber}
-                triedTasks={state.triedTasks}
-                isSampleResult={state.isSampleResult}
-                onCompleteTask={handleToggleTask}
-                onStartTryIt={handleStartTryIt}
-                onOpenPlan={() => {
-                  setPlanSubView('weekly');
-                  handleNavigate('plan');
-                }}
-                onOpenExplore={() => {
-                  setExploreTab('careers');
-                  handleNavigate('explore');
-                }}
-                onOpenOpportunities={() => {
-                  if (chosenPath && state.roadmap.length > 0) {
-                    setPlanSubView('opportunities');
-                    handleNavigate('plan');
-                  } else {
-                    setExploreTab('opportunities');
-                    handleNavigate('explore');
-                  }
-                }}
-                onOpenMatches={() => handleNavigate('suggest')}
-                onRetakeQuiz={handleRetakeQuiz}
-                onOpenTriedEntry={handleOpenSavedTryIt}
-              />
-            )}
+                {state.stage === 'home' && (
+                  <HomeScreen
+                    topCareer={chosenPath}
+                    hasQuizMatches={state.suggestedPaths.length > 0}
+                    roadmap={state.roadmap}
+                    activeWeekNumber={state.activeWeekNumber}
+                    triedTasks={state.triedTasks}
+                    isSampleResult={state.isSampleResult}
+                    onCompleteTask={handleToggleTask}
+                    onStartTryIt={handleStartTryIt}
+                    onOpenPlan={() => {
+                      setPlanSubView('weekly');
+                      handleNavigate('plan');
+                    }}
+                    onOpenExplore={() => {
+                      setExploreTab('careers');
+                      handleNavigate('explore');
+                    }}
+                    onOpenOpportunities={() => {
+                      if (chosenPath && state.roadmap.length > 0) {
+                        setPlanSubView('opportunities');
+                        handleNavigate('plan');
+                      } else {
+                        setExploreTab('opportunities');
+                        handleNavigate('explore');
+                      }
+                    }}
+                    onOpenMatches={() => handleNavigate('suggest')}
+                    onRetakeQuiz={handleRetakeQuiz}
+                    onOpenTriedEntry={handleOpenSavedTryIt}
+                  />
+                )}
 
-            {state.stage === 'discover' && (
-              <DiscoverFlow
-                answers={state.answers}
-                currentIndex={state.currentQuestionIndex}
-                onChangeIndex={(idx) =>
-                  setState((prev) => ({ ...prev, currentQuestionIndex: idx }))
-                }
-                onUpdateAnswer={handleUpdateAnswer}
-                onComplete={() => {
-                  void runSuggestPaths(state.answers, { targetStage: 'home' });
-                }}
-                onTryDemo={handleTryDemo}
-                onOpenAsk={() => handleNavigate('ask')}
-              />
-            )}
+                {state.stage === 'discover' && (
+                  <DiscoverFlow
+                    answers={state.answers}
+                    currentIndex={state.currentQuestionIndex}
+                    onChangeIndex={(idx) =>
+                      setState((prev) => ({
+                        ...prev,
+                        currentQuestionIndex: idx,
+                      }))
+                    }
+                    onUpdateAnswer={handleUpdateAnswer}
+                    onComplete={() => {
+                      void runSuggestPaths(state.answers, {
+                        targetStage: 'home',
+                      });
+                    }}
+                    onTryDemo={handleTryDemo}
+                    onOpenAsk={() => handleNavigate('ask')}
+                  />
+                )}
 
-            {state.stage === 'suggest' && (
-              <SuggestPaths
-                paths={state.suggestedPaths}
-                chosenPathId={state.chosenPathId}
-                isDemo={state.isDemo}
-                isSampleResult={state.isSampleResult}
-                isLoading={suggestLoading}
-                error={suggestError}
-                onSelectPath={(path) => void runGenerateRoadmap(path)}
-                onTryIt={handleStartTryIt}
-                onEditAnswers={() => handleNavigate('discover')}
-                onRegenerate={() =>
-                  void runSuggestPaths(state.answers, {
-                    forceRefresh: true,
-                    targetStage: 'suggest',
-                  })
-                }
-                onOpenRoadmap={() => handleNavigate('plan')}
-                onOpenAsk={() => handleNavigate('ask')}
-              />
-            )}
+                {state.stage === 'suggest' && (
+                  <SuggestPaths
+                    paths={state.suggestedPaths}
+                    chosenPathId={state.chosenPathId}
+                    isDemo={state.isDemo}
+                    isSampleResult={state.isSampleResult}
+                    isLoading={suggestLoading}
+                    error={suggestError}
+                    onSelectPath={(path) => void runGenerateRoadmap(path)}
+                    onTryIt={handleStartTryIt}
+                    onEditAnswers={() => handleNavigate('discover')}
+                    onRegenerate={() =>
+                      void runSuggestPaths(state.answers, {
+                        forceRefresh: true,
+                        targetStage: 'suggest',
+                      })
+                    }
+                    onOpenRoadmap={() => handleNavigate('plan')}
+                    onOpenAsk={() => handleNavigate('ask')}
+                  />
+                )}
 
-            {state.stage === 'explore' && (
-              <ExploreView
-                exploredCareersById={state.exploredCareersById}
-                activeExploredCareerId={state.activeExploredCareerId}
-                triedTasks={state.triedTasks}
-                isLoading={exploreLoading}
-                error={exploreError}
-                onSelectCareer={(id) => void handleSelectExploreCareer(id)}
-                onRetryCareer={(id) => void handleSelectExploreCareer(id, true)}
-                onClearSelectedCareer={handleClearExploreCareer}
-                onStartTryIt={handleStartTryIt}
-                onBuildPlan={(path) => void runGenerateRoadmap(path)}
-                onTakeQuiz={handleRetakeQuiz}
-                activeCareerPath={chosenPath}
-                opportunitiesByKey={state.opportunitiesByKey}
-                opportunityStatusById={state.opportunityStatusById}
-                opportunitiesLoading={opportunitiesLoading}
-                opportunitiesError={opportunitiesError}
-                isDemoSample={state.isSampleResult}
-                exploreTab={exploreTab}
-                onExploreTabChange={setExploreTab}
-                onLoadOpportunities={(params) =>
-                  void handleLoadOpportunities(params)
-                }
-                onSetOpportunityStatus={handleToggleOpportunityStatus}
-                onAskOpportunityPrep={handleAskOpportunityPrep}
-              />
-            )}
+                {state.stage === 'explore' && (
+                  <ExploreView
+                    exploredCareersById={state.exploredCareersById}
+                    activeExploredCareerId={state.activeExploredCareerId}
+                    triedTasks={state.triedTasks}
+                    isLoading={exploreLoading}
+                    error={exploreError}
+                    onSelectCareer={(id) => void handleSelectExploreCareer(id)}
+                    onRetryCareer={(id) =>
+                      void handleSelectExploreCareer(id, true)
+                    }
+                    onClearSelectedCareer={handleClearExploreCareer}
+                    onStartTryIt={handleStartTryIt}
+                    onBuildPlan={(path) => void runGenerateRoadmap(path)}
+                    onTakeQuiz={handleRetakeQuiz}
+                    activeCareerPath={chosenPath}
+                    opportunitiesByKey={state.opportunitiesByKey}
+                    opportunityStatusById={state.opportunityStatusById}
+                    opportunitiesLoading={opportunitiesLoading}
+                    opportunitiesError={opportunitiesError}
+                    isDemoSample={state.isSampleResult}
+                    exploreTab={exploreTab}
+                    onExploreTabChange={setExploreTab}
+                    onLoadOpportunities={(params) =>
+                      void handleLoadOpportunities(params)
+                    }
+                    onSetOpportunityStatus={handleToggleOpportunityStatus}
+                    onAskOpportunityPrep={handleAskOpportunityPrep}
+                  />
+                )}
 
-            {state.stage === 'plan' && (
-              <PlanView
-                answers={state.answers}
-                chosenPath={chosenPath}
-                topSuggestedPath={state.suggestedPaths[0] ?? null}
-                doubts={state.doubts}
-                isDemo={state.isDemo}
-                isSampleResult={state.isSampleResult}
-                roadmap={state.roadmap}
-                loadingWeeks={loadingWeeks}
-                failedWeeks={failedWeeks}
-                streamedWeekOneTheme={streamedWeekOneTheme}
-                isLoadingWeekOne={weekOneLoading}
-                activeWeekNumber={state.activeWeekNumber}
-                honestMode={state.honestMode}
-                adaptationHistory={state.adaptationHistory}
-                chatMessages={state.chatMessages}
-                isAdapting={adaptLoading}
-                adaptError={adaptError}
-                isChatLoading={chatLoading}
-                chatError={chatError}
-                suggestedPrompts={suggestedPrompts}
-                skillStatusOverrides={skillOverrides}
-                fullState={state}
-                onRestoreState={handleRestoreBackupState}
-                onSelectWeek={(weekNum) =>
-                  setState((prev) => ({ ...prev, activeWeekNumber: weekNum }))
-                }
-                onToggleTask={handleToggleTask}
-                onToggleSkillStatus={handleToggleSkillStatus}
-                onAddSkillToWeek={handleAddSkillToWeek}
-                onToggleHonestMode={() =>
-                  setState((prev) => ({
-                    ...prev,
-                    honestMode: !prev.honestMode,
-                  }))
-                }
-                onAdaptNextWeek={() => void handleAdaptNextWeek()}
-                onRetryAdapt={() => void handleAdaptNextWeek()}
-                onSendChat={(text) => void handleSendChat(text)}
-                onRetryChat={() => {
-                  if (lastFailedChatRef.current) {
-                    void handleSendChat(lastFailedChatRef.current, true);
-                  }
-                }}
-                onRetryWeek={(weekNum) => void handleRetrySingleWeek(weekNum)}
-                onRefreshLiveRoadmap={() => {
-                  if (chosenPath) {
-                    void runGenerateRoadmap(chosenPath, true);
-                  }
-                }}
-                onBackToPaths={() => handleNavigate('suggest')}
-                onOpenExplore={() => handleNavigate('explore')}
-                onStartQuiz={handleRetakeQuiz}
-                opportunitiesByKey={state.opportunitiesByKey}
-                opportunityStatusById={state.opportunityStatusById}
-                opportunitiesLoading={opportunitiesLoading}
-                opportunitiesError={opportunitiesError}
-                subView={planSubView}
-                onSubViewChange={setPlanSubView}
-                onLoadOpportunities={(params) =>
-                  void handleLoadOpportunities(params)
-                }
-                onSetOpportunityStatus={handleToggleOpportunityStatus}
-                onAskOpportunityPrep={handleAskOpportunityPrep}
-              />
-            )}
+                {state.stage === 'plan' && (
+                  <PlanView
+                    answers={state.answers}
+                    chosenPath={chosenPath}
+                    topSuggestedPath={state.suggestedPaths[0] ?? null}
+                    doubts={state.doubts}
+                    isDemo={state.isDemo}
+                    isSampleResult={state.isSampleResult}
+                    roadmap={state.roadmap}
+                    loadingWeeks={loadingWeeks}
+                    failedWeeks={failedWeeks}
+                    streamedWeekOneTheme={streamedWeekOneTheme}
+                    isLoadingWeekOne={weekOneLoading}
+                    activeWeekNumber={state.activeWeekNumber}
+                    honestMode={state.honestMode}
+                    adaptationHistory={state.adaptationHistory}
+                    chatMessages={state.chatMessages}
+                    isAdapting={adaptLoading}
+                    adaptError={adaptError}
+                    isChatLoading={chatLoading}
+                    chatError={chatError}
+                    suggestedPrompts={suggestedPrompts}
+                    skillStatusOverrides={skillOverrides}
+                    fullState={state}
+                    onRestoreState={handleRestoreBackupState}
+                    onSelectWeek={(weekNum) =>
+                      setState((prev) => ({
+                        ...prev,
+                        activeWeekNumber: weekNum,
+                      }))
+                    }
+                    onToggleTask={handleToggleTask}
+                    onToggleSkillStatus={handleToggleSkillStatus}
+                    onAddSkillToWeek={handleAddSkillToWeek}
+                    onToggleHonestMode={() =>
+                      setState((prev) => ({
+                        ...prev,
+                        honestMode: !prev.honestMode,
+                      }))
+                    }
+                    onAdaptNextWeek={() => void handleAdaptNextWeek()}
+                    onRetryAdapt={() => void handleAdaptNextWeek()}
+                    onSendChat={(text) => void handleSendChat(text)}
+                    onRetryChat={() => {
+                      if (lastFailedChatRef.current) {
+                        void handleSendChat(lastFailedChatRef.current, true);
+                      }
+                    }}
+                    onRetryWeek={(weekNum) =>
+                      void handleRetrySingleWeek(weekNum)
+                    }
+                    onRefreshLiveRoadmap={() => {
+                      if (chosenPath) {
+                        void runGenerateRoadmap(chosenPath, true);
+                      }
+                    }}
+                    onBackToPaths={() => handleNavigate('suggest')}
+                    onOpenExplore={() => handleNavigate('explore')}
+                    onStartQuiz={handleRetakeQuiz}
+                    opportunitiesByKey={state.opportunitiesByKey}
+                    opportunityStatusById={state.opportunityStatusById}
+                    opportunitiesLoading={opportunitiesLoading}
+                    opportunitiesError={opportunitiesError}
+                    subView={planSubView}
+                    onSubViewChange={setPlanSubView}
+                    onLoadOpportunities={(params) =>
+                      void handleLoadOpportunities(params)
+                    }
+                    onSetOpportunityStatus={handleToggleOpportunityStatus}
+                    onAskOpportunityPrep={handleAskOpportunityPrep}
+                  />
+                )}
 
-            {state.stage === 'roadmap' && (
-              <RoadmapView
-                chosenPath={chosenPath}
-                roadmap={state.roadmap}
-                loadingWeeks={loadingWeeks}
-                failedWeeks={failedWeeks}
-                streamedWeekOneTheme={streamedWeekOneTheme}
-                isSampleResult={state.isSampleResult}
-                isLoadingWeekOne={weekOneLoading}
-                onRetryWeek={(weekNum) => void handleRetrySingleWeek(weekNum)}
-                onRefreshLiveRoadmap={() => {
-                  if (chosenPath) {
-                    void runGenerateRoadmap(chosenPath, true);
-                  }
-                }}
-                onBackToPaths={() => handleNavigate('suggest')}
-                onOpenAgent={() => handleNavigate('plan')}
-              />
-            )}
+                {state.stage === 'roadmap' && (
+                  <RoadmapView
+                    chosenPath={chosenPath}
+                    roadmap={state.roadmap}
+                    loadingWeeks={loadingWeeks}
+                    failedWeeks={failedWeeks}
+                    streamedWeekOneTheme={streamedWeekOneTheme}
+                    isSampleResult={state.isSampleResult}
+                    isLoadingWeekOne={weekOneLoading}
+                    onRetryWeek={(weekNum) =>
+                      void handleRetrySingleWeek(weekNum)
+                    }
+                    onRefreshLiveRoadmap={() => {
+                      if (chosenPath) {
+                        void runGenerateRoadmap(chosenPath, true);
+                      }
+                    }}
+                    onBackToPaths={() => handleNavigate('suggest')}
+                    onOpenAgent={() => handleNavigate('plan')}
+                  />
+                )}
 
-            {state.stage === 'agent' && chosenPath && (
-              <CareerAgentDashboard
-                answers={state.answers}
-                chosenPath={chosenPath}
-                topSuggestedPath={state.suggestedPaths[0] ?? null}
-                doubts={state.doubts}
-                isDemo={state.isDemo}
-                isSampleResult={state.isSampleResult}
-                roadmap={state.roadmap}
-                loadingWeeks={loadingWeeks}
-                activeWeekNumber={state.activeWeekNumber}
-                honestMode={state.honestMode}
-                adaptationHistory={state.adaptationHistory}
-                chatMessages={state.chatMessages}
-                suggestedPrompts={suggestedPrompts}
-                isAdapting={adaptLoading}
-                adaptError={adaptError}
-                isChatLoading={chatLoading}
-                chatError={chatError}
-                fullState={state}
-                onRestoreState={handleRestoreBackupState}
-                onSelectWeek={(weekNum) =>
-                  setState((prev) => ({ ...prev, activeWeekNumber: weekNum }))
-                }
-                onToggleTask={handleToggleTask}
-                onToggleHonestMode={() =>
-                  setState((prev) => ({
-                    ...prev,
-                    honestMode: !prev.honestMode,
-                  }))
-                }
-                onAdaptNextWeek={() => void handleAdaptNextWeek()}
-                onRetryAdapt={() => void handleAdaptNextWeek()}
-                onSendChat={(text) => void handleSendChat(text)}
-                onRetryChat={() => {
-                  if (lastFailedChatRef.current) {
-                    void handleSendChat(lastFailedChatRef.current, true);
-                  }
-                }}
-                onOpenRoadmap={() => handleNavigate('roadmap')}
-              />
-            )}
+                {state.stage === 'agent' && chosenPath && (
+                  <CareerAgentDashboard
+                    answers={state.answers}
+                    chosenPath={chosenPath}
+                    topSuggestedPath={state.suggestedPaths[0] ?? null}
+                    doubts={state.doubts}
+                    isDemo={state.isDemo}
+                    isSampleResult={state.isSampleResult}
+                    roadmap={state.roadmap}
+                    loadingWeeks={loadingWeeks}
+                    activeWeekNumber={state.activeWeekNumber}
+                    honestMode={state.honestMode}
+                    adaptationHistory={state.adaptationHistory}
+                    chatMessages={state.chatMessages}
+                    suggestedPrompts={suggestedPrompts}
+                    isAdapting={adaptLoading}
+                    adaptError={adaptError}
+                    isChatLoading={chatLoading}
+                    chatError={chatError}
+                    fullState={state}
+                    onRestoreState={handleRestoreBackupState}
+                    onSelectWeek={(weekNum) =>
+                      setState((prev) => ({
+                        ...prev,
+                        activeWeekNumber: weekNum,
+                      }))
+                    }
+                    onToggleTask={handleToggleTask}
+                    onToggleHonestMode={() =>
+                      setState((prev) => ({
+                        ...prev,
+                        honestMode: !prev.honestMode,
+                      }))
+                    }
+                    onAdaptNextWeek={() => void handleAdaptNextWeek()}
+                    onRetryAdapt={() => void handleAdaptNextWeek()}
+                    onSendChat={(text) => void handleSendChat(text)}
+                    onRetryChat={() => {
+                      if (lastFailedChatRef.current) {
+                        void handleSendChat(lastFailedChatRef.current, true);
+                      }
+                    }}
+                    onOpenRoadmap={() => handleNavigate('roadmap')}
+                  />
+                )}
 
-            {state.stage === 'ask' && (
-              <AskHubView
-                chosenPathTitle={chosenPath?.title ?? null}
-                suggestedPrompts={suggestedPrompts}
-                honestMode={state.honestMode}
-                chatMessages={state.chatMessages}
-                isChatLoading={chatLoading}
-                chatError={chatError}
-                doubts={state.doubts}
-                doubtLoading={doubtLoading}
-                doubtError={doubtError}
-                onToggleHonestMode={() =>
-                  setState((prev) => ({
-                    ...prev,
-                    honestMode: !prev.honestMode,
-                  }))
-                }
-                onSendChat={(text) => void handleSendChat(text)}
-                onRetryChat={() => {
-                  if (lastFailedChatRef.current) {
-                    void handleSendChat(lastFailedChatRef.current, true);
-                  }
-                }}
-                onSubmitDoubt={(payload) => void handleSubmitDoubt(payload)}
-                onRetryDoubt={() => {
-                  if (lastDoubtPayloadRef.current) {
-                    void handleSubmitDoubt(lastDoubtPayloadRef.current);
-                  }
-                }}
-              />
+                {state.stage === 'ask' && (
+                  <AskHubView
+                    chosenPathTitle={chosenPath?.title ?? null}
+                    suggestedPrompts={suggestedPrompts}
+                    honestMode={state.honestMode}
+                    chatMessages={state.chatMessages}
+                    isChatLoading={chatLoading}
+                    chatError={chatError}
+                    doubts={state.doubts}
+                    doubtLoading={doubtLoading}
+                    doubtError={doubtError}
+                    onToggleHonestMode={() =>
+                      setState((prev) => ({
+                        ...prev,
+                        honestMode: !prev.honestMode,
+                      }))
+                    }
+                    onSendChat={(text) => void handleSendChat(text)}
+                    onRetryChat={() => {
+                      if (lastFailedChatRef.current) {
+                        void handleSendChat(lastFailedChatRef.current, true);
+                      }
+                    }}
+                    onSubmitDoubt={(payload) => void handleSubmitDoubt(payload)}
+                    onRetryDoubt={() => {
+                      if (lastDoubtPayloadRef.current) {
+                        void handleSubmitDoubt(lastDoubtPayloadRef.current);
+                      }
+                    }}
+                  />
+                )}
+              </>
             )}
           </Suspense>
         </main>
@@ -599,10 +655,23 @@ export default function App() {
             )}
             <button
               type="button"
-              onClick={() => setAboutPrivacyOpen(true)}
+              onClick={() => {
+                setAboutSection('about');
+                setAboutPrivacyOpen(true);
+              }}
               className="inline-flex min-h-[36px] items-center font-semibold text-[#0F766E] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
             >
               About &amp; Privacy
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAboutSection('feedback');
+                setAboutPrivacyOpen(true);
+              }}
+              className="inline-flex min-h-[36px] items-center font-semibold text-[#0F766E] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+            >
+              Feedback
             </button>
             {canInstall && (
               <button
@@ -670,6 +739,10 @@ export default function App() {
         <AboutPrivacyModal
           open={aboutPrivacyOpen}
           onClose={() => setAboutPrivacyOpen(false)}
+          fullState={state}
+          onImportState={handleRestoreBackupState}
+          onDeleteData={handleConfirmStartOver}
+          focusSection={aboutSection}
         />
 
         {import.meta.env && import.meta.env.DEV && DebugPanel && debugOpen && (

@@ -124,6 +124,7 @@ export function buildCompassSummaryText(params: {
     activeWeek
       ? `This Week's Focus (Week ${activeWeek.weekNumber}): ${activeWeek.theme} — Mini-project: ${activeWeek.project.title} (${doneCount}/${activeWeek.tasks.length} done)`
       : `Weekly Time: ${answers.weeklyHours.selected[0] ?? 'Flexible'}`,
+    'App: https://secondcompass.app',
   ].join('\n');
 }
 

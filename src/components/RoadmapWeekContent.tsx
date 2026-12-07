@@ -1,5 +1,6 @@
 import { ArrowRight, ExternalLink, FolderGit2, Sparkles } from 'lucide-react';
 import type { RoadmapWeek } from '../types/career';
+import { HelpfulFeedback } from './HelpfulFeedback';
 
 interface RoadmapWeekContentProps {
   activeWeek: RoadmapWeek;
@@ -84,6 +85,14 @@ export function RoadmapWeekContent({
               </li>
             ))}
           </ol>
+        </div>
+
+        <div className="mt-6">
+          <HelpfulFeedback
+            targetType="roadmap_week"
+            targetId={`week-${activeWeek.weekNumber}`}
+            label={`Is Week ${activeWeek.weekNumber} helpful?`}
+          />
         </div>
       </div>
 

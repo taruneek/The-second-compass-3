@@ -45,7 +45,19 @@ export function extractRawErrorDetails(err: unknown): {
   return { status, rawMessage };
 }
 
+export function isCapacityCapError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'isCapacityCap' in err &&
+    Boolean((err as { isCapacityCap?: unknown }).isCapacityCap)
+  );
+}
+
 export function isDailyQuotaExhaustedError(err: unknown): boolean {
+  if (isCapacityCapError(err)) {
+    return false;
+  }
   const { status, rawMessage } = extractRawErrorDetails(err);
   if (
     status !== 429 &&
@@ -63,7 +75,7 @@ export function isDailyQuotaExhaustedError(err: unknown): boolean {
 }
 
 export function isRetryableOverloadError(err: unknown): boolean {
-  if (isDailyQuotaExhaustedError(err)) {
+  if (isCapacityCapError(err) || isDailyQuotaExhaustedError(err)) {
     return false;
   }
 
@@ -99,6 +111,16 @@ export function extractSafeError(err: unknown): {
   rawError: string;
 } {
   const { status, rawMessage } = extractRawErrorDetails(err);
+
+  if (isCapacityCapError(err)) {
+    return {
+      status: 429,
+      message:
+        rawMessage ||
+        "We're at capacity right now, please try again later. Your answers and progress are safely saved on your device.",
+      rawError: rawMessage,
+    };
+  }
 
   if (isDailyQuotaExhaustedError(err)) {
     return {

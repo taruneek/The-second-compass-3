@@ -3,6 +3,12 @@ import test from 'node:test';
 import { TtlLruCache, canonicalizePayload } from '../server/cache.ts';
 import { IpConcurrencyLimiter as DirectConcurrencyLimiter } from '../server/concurrency.ts';
 import {
+  DailyCapacityExceededError,
+  DailyGeminiCallLimiter,
+  FRIENDLY_CAPACITY_MESSAGE,
+  parseDailyCallCap,
+} from '../server/dailyQuota.ts';
+import {
   extractSafeError as directExtractSafeError,
   redactPotentialSecrets,
 } from '../server/geminiErrors.ts';
@@ -14,7 +20,13 @@ import {
   isDailyQuotaExhaustedError,
   isRetryableOverloadError,
 } from '../server/gemini.ts';
-import { normalizePathObj, normalizeWeekObj } from '../server/normalizers.ts';
+import {
+  FALLBACK_RESOURCE_URL,
+  normalizePathObj,
+  normalizeWeekObj,
+  sanitizeTrustedResourceUrl,
+  TRUSTED_RESOURCE_LANDING_PAGES,
+} from '../server/normalizers.ts';
 import {
   buildWeekPrompt,
   formatAnswersSummary,
@@ -23,6 +35,16 @@ import {
   sanitizeAnswersPayload,
   wrapStudentInput,
 } from '../server/prompts.ts';
+import {
+  buildSafeAgentChatReply,
+  buildSafeDoubtResponse,
+  detectDistressSignal,
+  INDIA_HELPLINES,
+} from '../server/safety.ts';
+import {
+  RequestValidationError,
+  validateFeedbackBody,
+} from '../server/validation.ts';
 import {
   buildStarterRoadmapForPath,
   getSampleRoadmapForPath,
@@ -1321,4 +1343,203 @@ test('buildWeeklyScheduleIcs outputs valid RFC 5545 VCALENDAR with escaped text 
   assert.match(ics, /DTEND:\d{8}T193000\r\n/);
   assert.match(ics, /DTEND:\d{8}T184500\r\n/);
   assert.match(ics, /\r\nEND:VCALENDAR\r\n$/);
+});
+
+test('sanitizeTrustedResourceUrl maps hallucinated/deep trusted-domain paths to landing pages and blocks untrusted domains', () => {
+  assert.equal(
+    sanitizeTrustedResourceUrl(
+      'https://developer.mozilla.org/en-US/docs/Web/fake-placeholder-guide?utm_source=test'
+    ),
+    TRUSTED_RESOURCE_LANDING_PAGES['developer.mozilla.org']
+  );
+
+  assert.equal(
+    sanitizeTrustedResourceUrl(
+      'https://freecodecamp.org/a/b/c/d/e/f/g/too-deep'
+    ),
+    TRUSTED_RESOURCE_LANDING_PAGES['freecodecamp.org']
+  );
+
+  assert.equal(
+    sanitizeTrustedResourceUrl('https://react.dev/learn?utm_medium=social'),
+    'https://react.dev/learn'
+  );
+
+  assert.equal(
+    sanitizeTrustedResourceUrl('https://unknown-scam-course.example/buy'),
+    FALLBACK_RESOURCE_URL
+  );
+});
+
+test('detectDistressSignal flags self-harm/hopelessness phrases without false-triggering routine study stress and returns India helplines', () => {
+  assert.equal(
+    detectDistressSignal('I feel hopeless about everything and want to die'),
+    true
+  );
+  assert.equal(detectDistressSignal('I am thinking of ending my life'), true);
+  assert.equal(
+    detectDistressSignal(
+      'Everyone is grinding LeetCode and I hate pointers in CSE'
+    ),
+    false
+  );
+  assert.equal(
+    detectDistressSignal('Confused between UI design and ECE core subjects'),
+    false
+  );
+
+  const doubtReply = buildSafeDoubtResponse();
+  assert.ok(doubtReply.honestAnswer.includes(INDIA_HELPLINES.teleManasNumber));
+  assert.ok(doubtReply.honestAnswer.includes('14416'));
+  assert.equal(doubtReply.followUps.length, 0);
+
+  const agentReply = buildSafeAgentChatReply();
+  assert.ok(agentReply.includes('14416'));
+  assert.match(agentReply, /pause career advice/i);
+});
+
+test('DailyGeminiCallLimiter enforces daily call caps, rolls UTC days cleanly, and parses env overrides', () => {
+  assert.equal(parseDailyCallCap(undefined), 1000);
+  assert.equal(parseDailyCallCap('250'), 250);
+  assert.equal(parseDailyCallCap('unlimited'), Number.POSITIVE_INFINITY);
+
+  let currentDay = '2026-10-01T10:00:00.000Z';
+  const limiter = new DailyGeminiCallLimiter(2, () => new Date(currentDay));
+
+  limiter.consumeOrThrow();
+  limiter.consumeOrThrow();
+  assert.equal(limiter.getStats().used, 2);
+
+  assert.throws(
+    () => limiter.consumeOrThrow(),
+    (err: unknown) =>
+      err instanceof DailyCapacityExceededError &&
+      err.message === FRIENDLY_CAPACITY_MESSAGE
+  );
+
+  currentDay = '2026-10-02T00:01:00.000Z';
+  limiter.consumeOrThrow();
+  assert.equal(limiter.getStats().used, 1);
+});
+
+test('fixed test student profiles produce valid, concise, and complete normalized AI JSON structures', () => {
+  const fixedProfiles = [
+    {
+      name: 'Creative ECE Freshman',
+      answers: DEMO_STUDENT_ANSWERS,
+    },
+    {
+      name: 'Mechanical Robotics Explorer',
+      answers: {
+        ...createInitialState().answers,
+        branch: { selected: ['Mechanical'], note: 'Like moving parts' },
+        semester: { selected: ['Sem 2'], note: '' },
+        freeTime: { selected: ['Making / fixing things'], note: 'Arduino' },
+        creativeInterests: { selected: ['3D / robotics sketching'], note: '' },
+        techSkills: { selected: ['Basic C/C++'], note: '' },
+        dislikes: { selected: ['Only mugging formulas'], note: '' },
+        weeklyHours: { selected: ['4-6 hrs'], note: '' },
+        imaginedWork: { selected: ['Hardware + code lab'], note: '' },
+      },
+    },
+    {
+      name: 'Overwhelmed CS Beginner',
+      answers: {
+        ...createInitialState().answers,
+        branch: { selected: ['CSE / IT'], note: 'Feel behind peers' },
+        semester: { selected: ['Sem 1'], note: '' },
+        freeTime: { selected: ['Writing / Explaining things'], note: '' },
+        creativeInterests: { selected: ['Visual storytelling'], note: '' },
+        techSkills: { selected: ['Starting completely fresh'], note: '' },
+        dislikes: { selected: ['Competitive ranking stress'], note: '' },
+        weeklyHours: { selected: ['2-3 hrs'], note: '' },
+        imaginedWork: { selected: ['Calm product studio'], note: '' },
+      },
+    },
+  ];
+
+  for (const profile of fixedProfiles) {
+    const prompt = formatAnswersSummary(profile.answers);
+    assert.ok(prompt.length > 40, `${profile.name} summary too short`);
+
+    const mockPaths = [1, 2, 3].map((idx) =>
+      normalizePathObj(
+        {
+          id: `${profile.name.toLowerCase().replace(/\s+/g, '-')}-${idx}`,
+          title: `Focused Path ${idx}`,
+          domainLabel: 'Creative · Systems',
+          whyItFitsYou: `Built directly from your ${profile.answers.branch.selected[0]} background.`,
+          skillsNeeded: ['HTML/CSS', 'Git', 'Small Demo'],
+          honestChallenge: 'Needs weekly consistency alongside semester labs.',
+        },
+        idx - 1
+      )
+    );
+
+    assert.equal(mockPaths.length, 3);
+    for (const p of mockPaths) {
+      assert.ok(p);
+      assert.ok(p.title.length > 0 && p.title.length <= 100);
+      assert.ok(p.whyItFitsYou.length > 0 && p.whyItFitsYou.length <= 420);
+      assert.ok(p.skillsNeeded.length >= 1 && p.skillsNeeded.length <= 5);
+      assert.ok(p.honestChallenge.length > 0);
+    }
+
+    const week = normalizeWeekObj(
+      {
+        theme: 'Starter Foundation',
+        skills: [
+          {
+            name: 'Core Layout',
+            summary: 'Build clean layout blocks.',
+            resourceName: 'MDN',
+            resourceUrl: 'https://developer.mozilla.org/en-US/docs/Learn',
+          },
+        ],
+        project: {
+          title: 'First Demo Card',
+          description: 'Ship a single-screen project.',
+          githubTip: 'Add screenshot and README.',
+        },
+        tasks: [{ label: 'Sketch layout', estimatedTime: '45m' }],
+      },
+      1
+    );
+
+    assert.equal(week.weekNumber, 1);
+    assert.ok(week.theme.length > 0);
+    assert.ok(week.skills[0].resourceUrl.startsWith('https://'));
+    assert.ok(week.project.title.length > 0);
+    assert.ok(week.tasks.length >= 1);
+  }
+});
+
+test('validateFeedbackBody accepts valid anonymous feedback and rejects invalid input', () => {
+  const valid = validateFeedbackBody({
+    targetType: 'roadmap_week',
+    targetId: 'week-1',
+    rating: 'up',
+    comment: 'Clear steps for a beginner!',
+  });
+  assert.equal(valid.targetType, 'roadmap_week');
+  assert.equal(valid.rating, 'up');
+
+  assert.throws(
+    () =>
+      validateFeedbackBody({
+        targetType: 'invalid_type',
+        targetId: 'x',
+        rating: 'up',
+      }),
+    RequestValidationError
+  );
+  assert.throws(
+    () =>
+      validateFeedbackBody({
+        targetType: 'doubt',
+        targetId: 'd-1',
+        rating: 'meh',
+      }),
+    RequestValidationError
+  );
 });

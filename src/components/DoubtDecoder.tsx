@@ -8,6 +8,7 @@ import { useState, type FormEvent } from 'react';
 import { DOUBT_FEELING_CARDS } from '../data/questions';
 import type { DoubtEntry } from '../types/career';
 import { ErrorRetry } from './ErrorRetry';
+import { HelpfulFeedback } from './HelpfulFeedback';
 import { LoadingState } from './LoadingState';
 
 interface DoubtDecoderProps {
@@ -266,6 +267,12 @@ export function DoubtDecoder({
               </div>
             </div>
           )}
+
+          <HelpfulFeedback
+            targetType="doubt"
+            targetId={latestDoubt.id}
+            label="Was this answer helpful?"
+          />
         </div>
       )}
 

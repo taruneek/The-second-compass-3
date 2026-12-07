@@ -63,6 +63,54 @@ export const TRUSTED_RESOURCE_DOMAINS = [
   'blender.org',
 ] as const;
 
+export const TRUSTED_RESOURCE_LANDING_PAGES: Record<string, string> = {
+  'developer.mozilla.org': 'https://developer.mozilla.org/en-US/docs/Learn',
+  'web.dev': 'https://web.dev/learn',
+  'roadmap.sh': 'https://roadmap.sh',
+  'freecodecamp.org': 'https://www.freecodecamp.org/learn',
+  'cs50.harvard.edu': 'https://cs50.harvard.edu/x/',
+  'javascript.info': 'https://javascript.info',
+  'react.dev': 'https://react.dev/learn',
+  'typescriptlang.org': 'https://www.typescriptlang.org/docs/',
+  'docs.python.org': 'https://docs.python.org/3/tutorial/',
+  'python.org': 'https://www.python.org/about/gettingstarted/',
+  'kaggle.com': 'https://www.kaggle.com/learn',
+  'figma.com': 'https://help.figma.com',
+  'threejs.org': 'https://threejs.org/docs/',
+  'p5js.org': 'https://p5js.org/tutorials/',
+  'godotengine.org': 'https://docs.godotengine.org/',
+  'gdquest.com': 'https://www.gdquest.com/tutorial/godot/',
+  'github.com': 'https://github.com/skills',
+  'youtube.com': 'https://www.youtube.com',
+  'youtu.be': 'https://www.youtube.com',
+  'tailwindcss.com': 'https://tailwindcss.com/docs',
+  'nodejs.org': 'https://nodejs.org/en/learn',
+  'w3schools.com': 'https://www.w3schools.com',
+  'learn.microsoft.com': 'https://learn.microsoft.com/en-us/training/',
+  'css-tricks.com': 'https://css-tricks.com/guides/',
+  'theodinproject.com': 'https://www.theodinproject.com',
+  'scrimba.com': 'https://scrimba.com/allcourses',
+  'khanacademy.org': 'https://www.khanacademy.org/computing',
+  'unity.com': 'https://learn.unity.com',
+  'blender.org': 'https://www.blender.org/support/tutorials/',
+};
+
+function isSuspiciousOrHallucinatedPath(parsed: URL): boolean {
+  const pathAndQuery = `${parsed.pathname}${parsed.search}`.toLowerCase();
+  if (
+    /placeholder|example|fake|todo|undefined|null|\.\.\.|your-|insert-/.test(
+      pathAndQuery
+    )
+  ) {
+    return true;
+  }
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  if (segments.length > 6) {
+    return true;
+  }
+  return false;
+}
+
 export function sanitizeTrustedResourceUrl(rawUrl: unknown): string {
   const cleaned = sanitizeText(rawUrl, 240);
   if (!cleaned) {
@@ -76,13 +124,31 @@ export function sanitizeTrustedResourceUrl(rawUrl: unknown): string {
     }
 
     const hostname = parsed.hostname.toLowerCase().replace(/^www\./, '');
-    const isTrusted = TRUSTED_RESOURCE_DOMAINS.some(
+    const matchedDomain = TRUSTED_RESOURCE_DOMAINS.find(
       (domain) => hostname === domain || hostname.endsWith(`.${domain}`)
     );
 
-    if (!isTrusted) {
+    if (!matchedDomain) {
       return FALLBACK_RESOURCE_URL;
     }
+
+    const landingUrl =
+      TRUSTED_RESOURCE_LANDING_PAGES[matchedDomain] ??
+      `https://${matchedDomain}`;
+
+    if (isSuspiciousOrHallucinatedPath(parsed)) {
+      return landingUrl;
+    }
+
+    // Strip arbitrary tracking query params while preserving meaningful video/help queries
+    if (
+      parsed.search &&
+      matchedDomain !== 'youtube.com' &&
+      matchedDomain !== 'youtu.be'
+    ) {
+      parsed.search = '';
+    }
+    parsed.hash = '';
 
     return parsed.toString();
   } catch {

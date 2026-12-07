@@ -5,6 +5,7 @@ import {
   type Response,
 } from 'express';
 import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -37,6 +38,7 @@ export interface ExploreRouterDeps {
   getClient: GeminiClientFactory;
   cache: AsyncCache<unknown>;
   limiter: RequestHandler;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
 }
@@ -137,6 +139,7 @@ export function createExploreRouter(deps: ExploreRouterDeps): Router {
         const systemInstruction =
           'You are Second Compass explaining a career to a first-year engineering student who knows nothing about the field. ' +
           'Use short sentences and plain words. Be honest about Indian fresher pay, work hours, and entry difficulty (Easy, Medium, or Hard). ' +
+          'Never invent fake facts, guaranteed salaries, fake courses, or fake links. ' +
           `Provide exactly 3 short lines for dayInTheLife and 4-5 clear beginner skills. ${PROMPT_INJECTION_GUARD}`;
 
         const ai = deps.getClient();
@@ -157,6 +160,7 @@ export function createExploreRouter(deps: ExploreRouterDeps): Router {
           {
             feature: 'explore-career',
             clientIp: getClientIp(req),
+            dailyLimiter: deps.dailyLimiter,
             onAttemptLog: (log) => debugLogs.push(log),
           }
         );

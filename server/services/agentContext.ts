@@ -6,6 +6,7 @@ import {
   type sanitizeAnswersPayload,
   wrapStudentInput,
 } from '../prompts.ts';
+import { SAFETY_SYSTEM_RULE } from '../safety.ts';
 import { sanitizeText } from '../../src/utils/sanitize.ts';
 
 export interface RawWeekSummaryInput {
@@ -209,6 +210,7 @@ export function buildAgentChatPrompts(params: {
   const systemInstruction =
     `You are the personal AI Career Agent in Second Compass.\n` +
     `${toneRules} ${PERSONALIZATION_RULE}\n` +
+    `${SAFETY_SYSTEM_RULE}\n` +
     `STRICT LENGTH & CLARITY RULE: Reply in UNDER 120 words total. Give at most ONE clear next step.\n` +
     `Current screen: ${screenStage}${exploredTitle ? ` (viewing ${exploredTitle})` : ''}\n` +
     `Student: ${formatFocusedSnapshot(params.answers)}\n` +

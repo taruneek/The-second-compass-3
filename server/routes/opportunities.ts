@@ -5,6 +5,7 @@ import {
   type Response,
 } from 'express';
 import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -40,6 +41,7 @@ export interface OpportunitiesRouterDeps {
   getClient: GeminiClientFactory;
   cache: AsyncCache<unknown>;
   limiter: RequestHandler;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
 }
@@ -417,6 +419,7 @@ export function createOpportunitiesRouter(
           {
             feature: 'opportunities',
             clientIp: getClientIp(req),
+            dailyLimiter: deps.dailyLimiter,
             onAttemptLog: (log) => attemptLogs.push(log),
           }
         )) as GroundedResponseLike;

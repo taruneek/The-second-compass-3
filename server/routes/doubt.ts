@@ -4,6 +4,7 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
+import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
   generateWithResilientRetries,
@@ -18,6 +19,11 @@ import {
   PERSONALIZATION_RULE,
   wrapStudentInput,
 } from '../prompts.ts';
+import {
+  buildSafeDoubtResponse,
+  detectDistressSignal,
+  SAFETY_SYSTEM_RULE,
+} from '../safety.ts';
 import { sendRouteError } from '../utils/routeHelpers.ts';
 import {
   RequestValidationError,
@@ -32,6 +38,7 @@ import {
 export interface DoubtRouterDeps {
   getClient: GeminiClientFactory;
   limiter: RequestHandler;
+  dailyLimiter?: DailyGeminiCallLimiter;
   retryDelaysMs?: number[];
   includeDebug?: boolean;
 }
@@ -55,6 +62,20 @@ export function createDoubtRouter(deps: DoubtRouterDeps): Router {
           roadmap,
           pastDoubts,
         } = validateDecodeDoubtBody(req.body);
+
+        if (
+          detectDistressSignal(
+            [messyText, followUpQuestion, ...selectedCards].join(' ')
+          )
+        ) {
+          const safeDecoded = buildSafeDoubtResponse();
+          res.json(
+            includeDebug
+              ? { decoded: safeDecoded, safetyTriggered: true, debugLogs }
+              : { decoded: safeDecoded, safetyTriggered: true }
+          );
+          return;
+        }
 
         const wrappedCards = selectedCards
           .map((card) => wrapStudentInput(card, 120))
@@ -97,8 +118,7 @@ export function createDoubtRouter(deps: DoubtRouterDeps): Router {
                 thinkingConfig: FAST_THINKING_CONFIG,
                 systemInstruction:
                   'You are Doubt Decoder in Second Compass. Speak like a warm, honest senior engineering student—casual, kind, real, zero corporate jargon. ' +
-                  `${PERSONALIZATION_RULE} ` +
-                  'SAFETY RULE: If the message suggests serious emotional distress, hopelessness, or self-harm, skip career advice entirely; respond gently, encourage talking to someone they trust or a campus counsellor/helpline, put a gentle rest/reach-out step in tinyStepToday, and set followUps to [].',
+                  `${PERSONALIZATION_RULE} ${SAFETY_SYSTEM_RULE}`,
                 responseMimeType: 'application/json',
                 responseSchema: DOUBT_DECODER_SCHEMA,
               },
@@ -108,6 +128,7 @@ export function createDoubtRouter(deps: DoubtRouterDeps): Router {
           {
             feature: 'doubt-decoder',
             clientIp: getClientIp(req),
+            dailyLimiter: deps.dailyLimiter,
             onAttemptLog: (log) => debugLogs.push(log),
           }
         );

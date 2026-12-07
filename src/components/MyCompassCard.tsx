@@ -356,7 +356,7 @@ export function MyCompassCard({
       </div>
 
       <div className="mt-4 flex items-center justify-between text-xs text-[#4A5954]">
-        <span>Second Compass</span>
+        <span>Second Compass · secondcompass.app</span>
         <span>
           {answers.weeklyHours.selected[0] ?? 'First-year build plan'}
         </span>

@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import type { CareerPathSuggestion } from '../types/career';
 import { CompassMotif } from './CompassMotif';
 import { ErrorRetry } from './ErrorRetry';
+import { HelpfulFeedback } from './HelpfulFeedback';
 import { PathCardSkeleton } from './SkeletonCards';
 
 interface SuggestPathsProps {
@@ -301,6 +302,13 @@ export function SuggestPaths({
                     <span>Try it (15 min)</span>
                   </button>
                 )}
+
+                <HelpfulFeedback
+                  targetType="path"
+                  targetId={path.id}
+                  label="Is this path match helpful?"
+                  compact
+                />
               </div>
             </article>
           );

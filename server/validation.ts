@@ -601,3 +601,57 @@ export function validateOpportunitiesBody(body: unknown) {
     forceRefresh: Boolean(obj.forceRefresh),
   };
 }
+
+const VALID_FEEDBACK_TARGETS = new Set([
+  'path',
+  'roadmap_week',
+  'doubt',
+  'app',
+]);
+
+export type FeedbackTargetType = 'path' | 'roadmap_week' | 'doubt' | 'app';
+export type FeedbackRating = 'up' | 'down';
+
+export function validateFeedbackBody(body: unknown): {
+  targetType: FeedbackTargetType;
+  targetId: string;
+  rating: FeedbackRating;
+  comment: string;
+} {
+  const obj = assertOptionalPlainObject(body, 'feedback');
+  if (!obj) {
+    throw new RequestValidationError('Invalid feedback payload.');
+  }
+
+  const targetTypeRaw =
+    typeof obj.targetType === 'string'
+      ? sanitizeText(obj.targetType, 30).toLowerCase()
+      : '';
+  if (!VALID_FEEDBACK_TARGETS.has(targetTypeRaw)) {
+    throw new RequestValidationError('Invalid feedback targetType.');
+  }
+
+  const ratingRaw =
+    typeof obj.rating === 'string'
+      ? sanitizeText(obj.rating, 10).toLowerCase()
+      : '';
+  if (ratingRaw !== 'up' && ratingRaw !== 'down') {
+    throw new RequestValidationError('Rating must be "up" or "down".');
+  }
+
+  const targetId =
+    obj.targetId !== undefined
+      ? assertBoundedString(obj.targetId, 'targetId', 100)
+      : 'general';
+  const comment =
+    obj.comment !== undefined
+      ? assertBoundedString(obj.comment, 'comment', 280)
+      : '';
+
+  return {
+    targetType: targetTypeRaw as FeedbackTargetType,
+    targetId: targetId || 'general',
+    rating: ratingRaw,
+    comment,
+  };
+}
