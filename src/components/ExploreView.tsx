@@ -17,15 +17,10 @@ import {
 import type {
   CareerPathSuggestion,
   ExploredCareerDetails,
-  OpportunityBookmarkStatus,
-  OpportunityCategory,
-  OpportunityItem,
-  OpportunityRadarResult,
   TriedTaskEntry,
   TryItRating,
 } from '../types/career';
 import { ErrorRetry } from './ErrorRetry';
-import { OpportunitiesPanel } from './OpportunitiesPanel';
 
 interface ExploreViewProps {
   exploredCareersById: Record<string, ExploredCareerDetails>;
@@ -39,27 +34,6 @@ interface ExploreViewProps {
   onStartTryIt: (careerId: string, careerTitle: string) => void;
   onBuildPlan: (path: CareerPathSuggestion) => void;
   onTakeQuiz: () => void;
-  activeCareerPath?: CareerPathSuggestion | null;
-  opportunitiesByKey?: Record<string, OpportunityRadarResult>;
-  opportunityStatusById?: Record<string, OpportunityBookmarkStatus>;
-  opportunitiesLoading?: boolean;
-  opportunitiesError?: string | null;
-  isDemoSample?: boolean;
-  exploreTab?: 'careers' | 'opportunities';
-  onExploreTabChange?: (next: 'careers' | 'opportunities') => void;
-  onLoadOpportunities?: (params: {
-    careerKey: string;
-    careerTitle: string;
-    chosenPath?: CareerPathSuggestion | null;
-    category?: OpportunityCategory;
-    locationHint?: string;
-    forceRefresh?: boolean;
-  }) => void;
-  onSetOpportunityStatus?: (
-    opportunityId: string,
-    status: OpportunityBookmarkStatus
-  ) => void;
-  onAskOpportunityPrep?: (opportunity: OpportunityItem) => void;
 }
 
 const RATING_TEXT: Record<TryItRating, string> = {
@@ -143,30 +117,8 @@ export function ExploreView({
   onStartTryIt,
   onBuildPlan,
   onTakeQuiz,
-  activeCareerPath = null,
-  opportunitiesByKey = {},
-  opportunityStatusById = {},
-  opportunitiesLoading = false,
-  opportunitiesError = null,
-  isDemoSample = false,
-  exploreTab: controlledExploreTab,
-  onExploreTabChange,
-  onLoadOpportunities,
-  onSetOpportunityStatus,
-  onAskOpportunityPrep,
 }: ExploreViewProps) {
   const [query, setQuery] = useState('');
-  const [uncontrolledExploreTab, setUncontrolledExploreTab] = useState<
-    'careers' | 'opportunities'
-  >('careers');
-  const [opportunityTarget, setOpportunityTarget] =
-    useState<CareerPathSuggestion | null>(null);
-
-  const exploreTab = controlledExploreTab ?? uncontrolledExploreTab;
-  const setExploreTab = (next: 'careers' | 'opportunities') => {
-    setUncontrolledExploreTab(next);
-    onExploreTabChange?.(next);
-  };
 
   const filteredCatalog = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -223,6 +175,7 @@ export function ExploreView({
         ) : error && !selectedDetails ? (
           <ErrorRetry
             message={error}
+            isRetrying={isLoading}
             onRetry={() => onRetryCareer(selectedCatalogItem.id)}
             onSecondaryAction={{
               label: 'Pick another career',
@@ -354,19 +307,6 @@ export function ExploreView({
                 <span>Start 4-week plan</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </button>
-              {onLoadOpportunities && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOpportunityTarget(planPath);
-                    onClearSelectedCareer();
-                    setExploreTab('opportunities');
-                  }}
-                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#DCE2DF] bg-[#FAFBFB] px-5 py-3 text-sm font-semibold text-[#0F766E] transition-colors hover:border-[#0F766E] hover:bg-[#F2F8F7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
-                >
-                  <span>Hackathons &amp; internships</span>
-                </button>
-              )}
             </div>
           </article>
         ) : null}
@@ -400,155 +340,90 @@ export function ExploreView({
         </button>
       </div>
 
-      {onLoadOpportunities && (
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <div
-            role="group"
-            aria-label="Explore view mode"
-            className="inline-flex rounded-2xl border border-[#DCE2DF] bg-[#EDF2F0] p-1"
-          >
-            <button
-              type="button"
-              aria-pressed={exploreTab === 'careers'}
-              onClick={() => setExploreTab('careers')}
-              className={`min-h-[40px] rounded-xl px-4 py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
-                exploreTab === 'careers'
-                  ? 'bg-white text-[#17211F] shadow-xs'
-                  : 'text-[#4A5954] hover:text-[#17211F]'
-              }`}
-            >
-              12 Careers
-            </button>
-            <button
-              type="button"
-              aria-pressed={exploreTab === 'opportunities'}
-              onClick={() => setExploreTab('opportunities')}
-              className={`min-h-[40px] rounded-xl px-4 py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
-                exploreTab === 'opportunities'
-                  ? 'bg-white text-[#17211F] shadow-xs'
-                  : 'text-[#4A5954] hover:text-[#17211F]'
-              }`}
-            >
-              Hackathons &amp; Internships
-            </button>
-          </div>
-        </div>
-      )}
-
-      {exploreTab === 'opportunities' && onLoadOpportunities ? (
-        <div className="-mx-4 sm:-mx-6">
-          <OpportunitiesPanel
-            careerKey={
-              opportunityTarget?.id ??
-              activeCareerPath?.id ??
-              'first-year-engineering'
-            }
-            careerTitle={
-              opportunityTarget?.title ??
-              activeCareerPath?.title ??
-              'First-Year Engineering & Creative Tech'
-            }
-            chosenPath={opportunityTarget ?? activeCareerPath}
-            opportunitiesByKey={opportunitiesByKey}
-            opportunityStatusById={opportunityStatusById}
-            isLoading={opportunitiesLoading}
-            error={opportunitiesError}
-            isDemoSample={isDemoSample}
-            onLoadOpportunities={onLoadOpportunities}
-            onSetOpportunityStatus={onSetOpportunityStatus}
-            onAskPrep={onAskOpportunityPrep}
+      {/* Search bar */}
+      <div className="mb-6">
+        <label htmlFor="explore-search-input" className="sr-only">
+          Search careers
+        </label>
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#566661]"
+            aria-hidden="true"
+          />
+          <input
+            id="explore-search-input"
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by interest (e.g. design, AI, data, games, hardware)..."
+            className="min-h-[48px] w-full rounded-2xl border border-[#DCE2DF] bg-white pl-11 pr-4 text-sm text-[#17211F] placeholder:text-[#566661] focus:border-[#0F766E] focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
           />
         </div>
+      </div>
+
+      {filteredCatalog.length === 0 ? (
+        <div className="rounded-3xl border border-[#DCE2DF] bg-white p-8 text-center">
+          <p className="text-sm font-medium text-[#17211F]">
+            No careers matched &ldquo;{query}&rdquo;.
+          </p>
+          <button
+            type="button"
+            onClick={() => setQuery('')}
+            className="mt-3 inline-flex min-h-[44px] items-center rounded-xl border border-[#DCE2DF] bg-[#FAFBFB] px-4 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#EDF2F0]"
+          >
+            Show all 12 careers
+          </button>
+        </div>
       ) : (
-        <>
-          {/* Search bar */}
-          <div className="mb-6">
-            <label htmlFor="explore-search-input" className="sr-only">
-              Search careers
-            </label>
-            <div className="relative">
-              <Search
-                className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#566661]"
-                aria-hidden="true"
-              />
-              <input
-                id="explore-search-input"
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search by interest (e.g. design, AI, data, games, hardware)..."
-                className="min-h-[48px] w-full rounded-2xl border border-[#DCE2DF] bg-white pl-11 pr-4 text-sm text-[#17211F] placeholder:text-[#566661] focus:border-[#0F766E] focus:outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
-              />
-            </div>
-          </div>
-
-          {filteredCatalog.length === 0 ? (
-            <div className="rounded-3xl border border-[#DCE2DF] bg-white p-8 text-center">
-              <p className="text-sm font-medium text-[#17211F]">
-                No careers matched &ldquo;{query}&rdquo;.
-              </p>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredCatalog.map((item) => {
+            const tried = triedTasks.find((t) => t.careerId === item.id);
+            const accent = getExploreAccent(item.domainLabel);
+            const DomainIcon = accent.Icon;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setQuery('')}
-                className="mt-3 inline-flex min-h-[44px] items-center rounded-xl border border-[#DCE2DF] bg-[#FAFBFB] px-4 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#EDF2F0]"
+                onClick={() => onSelectCareer(item.id)}
+                className="card-interactive flex min-h-[144px] flex-col justify-between overflow-hidden rounded-3xl border border-[#DCE2DF] bg-white p-5 text-left hover:border-[#0F766E] hover:bg-[#FAFDFC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
               >
-                Show all 12 careers
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredCatalog.map((item) => {
-                const tried = triedTasks.find((t) => t.careerId === item.id);
-                const accent = getExploreAccent(item.domainLabel);
-                const DomainIcon = accent.Icon;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectCareer(item.id)}
-                    className="card-interactive flex min-h-[144px] flex-col justify-between overflow-hidden rounded-3xl border border-[#DCE2DF] bg-white p-5 text-left hover:border-[#0F766E] hover:bg-[#FAFDFC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
-                  >
-                    <div className="w-full">
-                      <div
+                <div className="w-full">
+                  <div
+                    aria-hidden="true"
+                    className={`-mx-5 -mt-5 mb-4 h-1 ${accent.lineClass}`}
+                  />
+                  <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#4A5954]">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border ${accent.boxClass}`}
                         aria-hidden="true"
-                        className={`-mx-5 -mt-5 mb-4 h-1 ${accent.lineClass}`}
-                      />
-                      <div className="flex items-center justify-between gap-2 text-xs font-medium text-[#4A5954]">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border ${accent.boxClass}`}
-                            aria-hidden="true"
-                          >
-                            <DomainIcon className="h-3.5 w-3.5" />
-                          </span>
-                          <span className="text-[#0F766E]">
-                            {item.domainLabel}
-                          </span>
-                        </div>
-                        {tried?.rating && (
-                          <span className="font-semibold text-[#17211F]">
-                            {RATING_TEXT[tried.rating]}
-                          </span>
-                        )}
-                      </div>
-                      <h2 className="mt-2 font-display text-lg font-semibold text-[#17211F]">
-                        {item.title}
-                      </h2>
-                      <p className="mt-1.5 text-sm leading-relaxed text-[#4A5954]">
-                        {item.shortHook}
-                      </p>
+                      >
+                        <DomainIcon className="h-3.5 w-3.5" />
+                      </span>
+                      <span className="text-[#0F766E]">{item.domainLabel}</span>
                     </div>
+                    {tried?.rating && (
+                      <span className="font-semibold text-[#17211F]">
+                        {RATING_TEXT[tried.rating]}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="mt-2 font-display text-lg font-semibold text-[#17211F]">
+                    {item.title}
+                  </h2>
+                  <p className="mt-1.5 text-sm leading-relaxed text-[#4A5954]">
+                    {item.shortHook}
+                  </p>
+                </div>
 
-                    <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F766E]">
-                      <span>See day &amp; reality check</span>
-                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </>
+                <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F766E]">
+                  <span>See day &amp; reality check</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </span>
+              </button>
+            );
+          })}
+        </div>
       )}
     </section>
   );

@@ -210,13 +210,27 @@ function validateBoundedArray(
 
 export function validateSuggestPathsBody(body: unknown): {
   answers: SanitizedAnswersMap;
+  excludePaths: string[];
+  forceRefresh: boolean;
 } {
   const obj = assertOptionalPlainObject(body, 'request');
   if (!obj) {
     throw new RequestValidationError('Missing student discovery answers.');
   }
+
+  if (
+    obj.excludePaths !== undefined &&
+    (!Array.isArray(obj.excludePaths) ||
+      obj.excludePaths.length > 20 ||
+      obj.excludePaths.some((item) => typeof item !== 'string'))
+  ) {
+    throw new RequestValidationError('Invalid excludePaths list.');
+  }
+
   return {
     answers: validateStrictAnswers(obj.answers, true),
+    excludePaths: sanitizeStringArray(obj.excludePaths, 15, 140),
+    forceRefresh: Boolean(obj.forceRefresh),
   };
 }
 
@@ -592,7 +606,7 @@ export function validateOpportunitiesBody(body: unknown) {
       : 'India / Global Remote';
 
   return {
-    careerTitle: careerTitle || 'First-Year Engineering & Tech',
+    careerTitle: careerTitle || 'First-Year College Exploration',
     chosenPath,
     answers,
     category,

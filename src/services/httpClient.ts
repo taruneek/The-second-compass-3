@@ -11,7 +11,13 @@ export const CSRF_REQUEST_HEADERS: Record<string, string> = {
 const MAX_CONCURRENT_API_CALLS = 4;
 let activeClientCalls = 0;
 const clientWaitQueue: Array<() => void> = [];
-const inflightDedup = new Map<string, Promise<unknown>>();
+interface InflightEntry<T> {
+  promise: Promise<T>;
+  controller: AbortController;
+  waiters: Set<symbol>;
+}
+
+const inflightDedup = new Map<string, InflightEntry<unknown>>();
 
 export async function runWithClientConcurrencyLimit<T>(
   fn: () => Promise<T>
@@ -34,20 +40,72 @@ export async function runWithClientConcurrencyLimit<T>(
   }
 }
 
+function createAbortError(): Error {
+  if (typeof DOMException !== 'undefined') {
+    return new DOMException('The operation was aborted.', 'AbortError');
+  }
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
 export function dedupeInFlight<T>(
   key: string,
-  factory: () => Promise<T>
+  factory: (sharedSignal: AbortSignal) => Promise<T>,
+  callerSignal?: AbortSignal
 ): Promise<T> {
-  const existing = inflightDedup.get(key) as Promise<T> | undefined;
-  if (existing) {
-    return existing;
+  if (callerSignal?.aborted) {
+    return Promise.reject(createAbortError());
   }
 
-  const promise = factory().finally(() => {
-    inflightDedup.delete(key);
+  let entry = inflightDedup.get(key) as InflightEntry<T> | undefined;
+  if (!entry) {
+    const controller = new AbortController();
+    const waiters = new Set<symbol>();
+    const promise = factory(controller.signal).finally(() => {
+      if (inflightDedup.get(key)?.promise === promise) {
+        inflightDedup.delete(key);
+      }
+    });
+    entry = { promise, controller, waiters };
+    inflightDedup.set(key, entry as InflightEntry<unknown>);
+  }
+
+  const token = Symbol('inflight-waiter');
+  entry.waiters.add(token);
+
+  if (!callerSignal) {
+    return entry.promise.finally(() => {
+      entry.waiters.delete(token);
+    });
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      entry.waiters.delete(token);
+      if (entry.waiters.size === 0) {
+        entry.controller.abort();
+        if (inflightDedup.get(key) === entry) {
+          inflightDedup.delete(key);
+        }
+      }
+      reject(createAbortError());
+    };
+
+    callerSignal.addEventListener('abort', onAbort, { once: true });
+    entry.promise.then(
+      (value) => {
+        callerSignal.removeEventListener('abort', onAbort);
+        entry.waiters.delete(token);
+        resolve(value);
+      },
+      (err) => {
+        callerSignal.removeEventListener('abort', onAbort);
+        entry.waiters.delete(token);
+        reject(err);
+      }
+    );
   });
-  inflightDedup.set(key, promise);
-  return promise;
 }
 
 export function logClientNetworkFailure(
@@ -121,7 +179,7 @@ export async function postJson<T>(
     signal?: AbortSignal;
   }
 ): Promise<T> {
-  const execute = () =>
+  const execute = (effectiveSignal?: AbortSignal) =>
     runWithClientConcurrencyLimit(async () => {
       const startedAt = Date.now();
       let res: Response;
@@ -131,7 +189,7 @@ export async function postJson<T>(
           method: 'POST',
           headers: CSRF_REQUEST_HEADERS,
           body: JSON.stringify(body),
-          signal: options?.signal,
+          signal: effectiveSignal,
         });
       } catch (networkErr) {
         if (isAbortError(networkErr)) {
@@ -174,7 +232,11 @@ export async function postJson<T>(
       return data as T;
     });
 
-  return options?.dedupeKey && !options?.signal
-    ? dedupeInFlight(options.dedupeKey, execute)
-    : execute();
+  return options?.dedupeKey
+    ? dedupeInFlight(
+        options.dedupeKey,
+        (sharedSignal) => execute(sharedSignal),
+        options.signal
+      )
+    : execute(options?.signal);
 }

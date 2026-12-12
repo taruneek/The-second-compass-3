@@ -1,3 +1,4 @@
+import { computeAnswersHash } from '../data/questions';
 import type {
   AdaptationRecord,
   CareerPathSuggestion,
@@ -18,6 +19,7 @@ import { sanitizeText } from '../utils/sanitize';
 import { recordGeminiAttemptLogs } from './debugLog';
 import {
   CSRF_REQUEST_HEADERS,
+  dedupeInFlight,
   fetchStreamResponse,
   logClientNetworkFailure,
   postJson,
@@ -31,59 +33,98 @@ export async function streamSuggestedPaths(
   answers: DiscoverAnswers,
   callbacks: {
     onPath: (path: CareerPathSuggestion) => void;
+    excludePaths?: string[];
+    forceRefresh?: boolean;
     signal?: AbortSignal;
   }
 ): Promise<CareerPathSuggestion[]> {
-  return runWithClientConcurrencyLimit(async () => {
-    const { res, startedAt } = await fetchStreamResponse(
-      '/api/suggest-paths-stream',
-      { answers },
-      'paths',
-      callbacks.signal
-    );
+  const answersHash = computeAnswersHash(answers);
+  const excludeKey = (callbacks.excludePaths ?? []).join('|');
+  const dedupeKey = callbacks.forceRefresh
+    ? `stream-paths-refresh:${answersHash}:${excludeKey}`
+    : `stream-paths:${answersHash}:${excludeKey}`;
+  let streamedLocally = false;
 
-    const collected: CareerPathSuggestion[] = [];
-    let streamError: string | null = null;
-    let sawServerDebug = false;
+  const result = await dedupeInFlight(
+    dedupeKey,
+    (sharedSignal) =>
+      runWithClientConcurrencyLimit(async () => {
+        streamedLocally = true;
+        const payload = {
+          answers,
+          ...(callbacks.excludePaths && callbacks.excludePaths.length > 0
+            ? { excludePaths: callbacks.excludePaths }
+            : {}),
+          ...(callbacks.forceRefresh ? { forceRefresh: true } : {}),
+        };
+        const { res, startedAt } = await fetchStreamResponse(
+          '/api/suggest-paths-stream',
+          payload,
+          'paths',
+          sharedSignal
+        );
 
-    await consumeSseStream(res, (eventName, payload) => {
-      if (eventName === 'debug' && payload.log) {
-        sawServerDebug = true;
-        recordGeminiAttemptLogs([payload.log as GeminiCallAttemptLog]);
-      } else if (eventName === 'path' && payload.path) {
-        const pathItem = payload.path as CareerPathSuggestion;
-        collected.push(pathItem);
-        callbacks.onPath(pathItem);
-      } else if (eventName === 'done' && Array.isArray(payload.debugLogs)) {
-        sawServerDebug = true;
-        recordGeminiAttemptLogs(payload.debugLogs as GeminiCallAttemptLog[]);
-      } else if (eventName === 'error') {
-        if (Array.isArray(payload.debugLogs)) {
-          sawServerDebug = true;
-          recordGeminiAttemptLogs(payload.debugLogs as GeminiCallAttemptLog[]);
+        const collected: CareerPathSuggestion[] = [];
+        let streamError: string | null = null;
+        let sawServerDebug = false;
+
+        await consumeSseStream(res, (eventName, eventPayload) => {
+          if (eventName === 'debug' && eventPayload.log) {
+            sawServerDebug = true;
+            recordGeminiAttemptLogs([eventPayload.log as GeminiCallAttemptLog]);
+          } else if (eventName === 'path' && eventPayload.path) {
+            const pathItem = eventPayload.path as CareerPathSuggestion;
+            collected.push(pathItem);
+            callbacks.onPath(pathItem);
+          } else if (
+            eventName === 'done' &&
+            Array.isArray(eventPayload.debugLogs)
+          ) {
+            sawServerDebug = true;
+            recordGeminiAttemptLogs(
+              eventPayload.debugLogs as GeminiCallAttemptLog[]
+            );
+          } else if (eventName === 'error') {
+            if (Array.isArray(eventPayload.debugLogs)) {
+              sawServerDebug = true;
+              recordGeminiAttemptLogs(
+                eventPayload.debugLogs as GeminiCallAttemptLog[]
+              );
+            }
+            streamError =
+              typeof eventPayload.error === 'string'
+                ? eventPayload.error
+                : FRIENDLY_BUSY_ERROR;
+          }
+        });
+
+        if (streamError && collected.length === 0) {
+          if (!sawServerDebug) {
+            logClientNetworkFailure('paths', 503, streamError, startedAt);
+          }
+          throw new Error(streamError);
         }
-        streamError =
-          typeof payload.error === 'string'
-            ? payload.error
-            : FRIENDLY_BUSY_ERROR;
-      }
-    });
+        if (collected.length === 0) {
+          if (!sawServerDebug) {
+            logClientNetworkFailure(
+              'paths',
+              500,
+              'Empty path stream',
+              startedAt
+            );
+          }
+          throw new Error(FRIENDLY_BUSY_ERROR);
+        }
 
-    if (streamError && collected.length === 0) {
-      if (!sawServerDebug) {
-        logClientNetworkFailure('paths', 503, streamError, startedAt);
-      }
-      throw new Error(streamError);
-    }
-    if (collected.length === 0) {
-      if (!sawServerDebug) {
-        logClientNetworkFailure('paths', 500, 'Empty path stream', startedAt);
-      }
-      throw new Error(FRIENDLY_BUSY_ERROR);
-    }
+        return collected;
+      }),
+    callbacks.signal
+  );
 
-    return collected;
-  });
+  if (!streamedLocally) {
+    result.forEach((item) => callbacks.onPath(item));
+  }
+  return result;
 }
 
 export async function streamRoadmapWeek(
@@ -99,44 +140,57 @@ export async function streamRoadmapWeek(
   }
 ): Promise<RoadmapWeek> {
   const feature = `roadmap-week-${params.weekNumber}`;
+  const dedupeKey = `stream-week:${params.chosenPath.id}:${computeAnswersHash(params.answers)}:${params.weekNumber}`;
 
-  return runWithClientConcurrencyLimit(async () => {
-    const { res } = await fetchStreamResponse(
-      '/api/generate-roadmap-week-stream',
-      params,
-      feature,
-      callbacks?.signal
-    );
+  return dedupeInFlight(
+    dedupeKey,
+    (sharedSignal) =>
+      runWithClientConcurrencyLimit(async () => {
+        const { res } = await fetchStreamResponse(
+          '/api/generate-roadmap-week-stream',
+          params,
+          feature,
+          sharedSignal
+        );
 
-    let resolvedWeek: RoadmapWeek | null = null;
-    let streamError: string | null = null;
+        let resolvedWeek: RoadmapWeek | null = null;
+        let streamError: string | null = null;
 
-    await consumeSseStream(res, (eventName, payload) => {
-      if (eventName === 'debug' && payload.log) {
-        recordGeminiAttemptLogs([payload.log as GeminiCallAttemptLog]);
-      } else if (eventName === 'partial' && typeof payload.theme === 'string') {
-        callbacks?.onPartialTheme?.(payload.theme);
-      } else if (eventName === 'week' && payload.week) {
-        if (Array.isArray(payload.debugLogs)) {
-          recordGeminiAttemptLogs(payload.debugLogs as GeminiCallAttemptLog[]);
+        await consumeSseStream(res, (eventName, payload) => {
+          if (eventName === 'debug' && payload.log) {
+            recordGeminiAttemptLogs([payload.log as GeminiCallAttemptLog]);
+          } else if (
+            eventName === 'partial' &&
+            typeof payload.theme === 'string'
+          ) {
+            callbacks?.onPartialTheme?.(payload.theme);
+          } else if (eventName === 'week' && payload.week) {
+            if (Array.isArray(payload.debugLogs)) {
+              recordGeminiAttemptLogs(
+                payload.debugLogs as GeminiCallAttemptLog[]
+              );
+            }
+            resolvedWeek = payload.week as RoadmapWeek;
+          } else if (eventName === 'error') {
+            if (Array.isArray(payload.debugLogs)) {
+              recordGeminiAttemptLogs(
+                payload.debugLogs as GeminiCallAttemptLog[]
+              );
+            }
+            streamError =
+              typeof payload.error === 'string'
+                ? payload.error
+                : FRIENDLY_BUSY_ERROR;
+          }
+        });
+
+        if (resolvedWeek) {
+          return resolvedWeek;
         }
-        resolvedWeek = payload.week as RoadmapWeek;
-      } else if (eventName === 'error') {
-        if (Array.isArray(payload.debugLogs)) {
-          recordGeminiAttemptLogs(payload.debugLogs as GeminiCallAttemptLog[]);
-        }
-        streamError =
-          typeof payload.error === 'string'
-            ? payload.error
-            : FRIENDLY_BUSY_ERROR;
-      }
-    });
-
-    if (resolvedWeek) {
-      return resolvedWeek;
-    }
-    throw new Error(streamError || FRIENDLY_BUSY_ERROR);
-  });
+        throw new Error(streamError || FRIENDLY_BUSY_ERROR);
+      }),
+    callbacks?.signal
+  );
 }
 
 export async function fetchRoadmapWeek(
@@ -148,7 +202,7 @@ export async function fetchRoadmapWeek(
   },
   options?: { signal?: AbortSignal }
 ): Promise<RoadmapWeek> {
-  const dedupeKey = `week:${params.chosenPath.id}:${params.weekNumber}`;
+  const dedupeKey = `week:${params.chosenPath.id}:${computeAnswersHash(params.answers)}:${params.weekNumber}`;
   const data = await postJson<{ week: RoadmapWeek }>(
     '/api/generate-roadmap-week',
     params,
@@ -165,7 +219,7 @@ export async function fetchRoadmapBatch(
   },
   options?: { signal?: AbortSignal }
 ): Promise<RoadmapWeek[]> {
-  const dedupeKey = `roadmap-batch:${params.chosenPath.id}`;
+  const dedupeKey = `roadmap-batch:${params.chosenPath.id}:${computeAnswersHash(params.answers)}`;
   const data = await postJson<{ weeks: RoadmapWeek[] }>(
     '/api/generate-roadmap-batch',
     params,
@@ -191,7 +245,7 @@ export async function fetchAdaptedWeek(
     params,
     'agent-plan',
     {
-      dedupeKey: `adapt:${params.chosenPath.id}:${params.currentWeek.weekNumber}`,
+      dedupeKey: `adapt:${params.chosenPath.id}:${params.currentWeek.weekNumber}:${computeAnswersHash(params.answers)}`,
       signal: options?.signal,
     }
   );

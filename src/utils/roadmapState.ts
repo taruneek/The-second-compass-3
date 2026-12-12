@@ -1,4 +1,3 @@
-import { buildStarterRoadmapForPath } from '../data/demoSample';
 import type {
   CareerPathSuggestion,
   RoadmapWeek,
@@ -89,15 +88,16 @@ export function resolveCachedRoadmapForPath(
   const missingWeeks = [2, 3, 4].filter(
     (num) => !liveCached.some((w) => w.weekNumber === num)
   );
-  const immediateRoadmap: RoadmapWeek[] = buildStarterRoadmapForPath(path)
-    .map((s) => liveCached.find((w) => w.weekNumber === s.weekNumber) ?? s)
-    .sort((a, b) => a.weekNumber - b.weekNumber);
+  const immediateRoadmap: RoadmapWeek[] = [...liveCached].sort(
+    (a, b) => a.weekNumber - b.weekNumber
+  );
 
   return {
     liveCached,
     cachedWeek1,
     missingWeeks,
     immediateRoadmap,
+    hasCachedWeekOne: Boolean(cachedWeek1),
     isFullyCached: Boolean(cachedWeek1) && missingWeeks.length === 0,
   };
 }

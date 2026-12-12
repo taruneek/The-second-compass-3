@@ -5,6 +5,8 @@ import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { createApp } from '../server/app.ts';
 import {
+  createResponseCache,
+  readCachedResponse,
   RedisAsyncCache,
   RedisRateLimitStore,
   TtlLruCache,
@@ -21,6 +23,7 @@ interface CapturedCall {
   model: string;
   contents: unknown;
   systemInstruction: unknown;
+  temperature?: unknown;
   stream: boolean;
 }
 
@@ -91,13 +94,14 @@ async function withTestServer(
       generateContent: (async (req: {
         model: string;
         contents?: unknown;
-        config?: { systemInstruction?: unknown };
+        config?: { systemInstruction?: unknown; temperature?: unknown };
       }) => {
         callCount++;
         capturedCalls.push({
           model: req.model,
           contents: req.contents,
           systemInstruction: req.config?.systemInstruction,
+          temperature: req.config?.temperature,
           stream: false,
         });
         const text = await handler({
@@ -111,13 +115,14 @@ async function withTestServer(
       generateContentStream: (async (req: {
         model: string;
         contents?: unknown;
-        config?: { systemInstruction?: unknown };
+        config?: { systemInstruction?: unknown; temperature?: unknown };
       }) => {
         callCount++;
         capturedCalls.push({
           model: req.model,
           contents: req.contents,
           systemInstruction: req.config?.systemInstruction,
+          temperature: req.config?.temperature,
           stream: true,
         });
         return (await handler({
@@ -1733,4 +1738,451 @@ test('GET /health returns ok, distress inputs trigger India helpline escalation 
       server.close((err) => (err ? reject(err) : resolve()))
     );
   }
+});
+
+test('POST /api/suggest-paths keys cache by excludePaths, respects forceRefresh, normalizes howToTestThis & lowConfidence, and omits temperature on gemini-4-*', async () => {
+  const customPaths = SAMPLE_CAREER_PATHS.map((p, idx) => ({
+    ...p,
+    id: `fresh-path-${idx + 1}`,
+    title: `Fresh Career ${idx + 1}`,
+    howToTestThis: `Try a 15-min mini exercise for Fresh Career ${idx + 1}.`,
+    isLowConfidence: true,
+    confidenceNote:
+      'Your answers point in multiple directions, so treat these 3 paths as starter experiments.',
+  }));
+
+  await withTestServer(
+    async ({ stream }) => {
+      const json = JSON.stringify(customPaths);
+      if (stream) {
+        return (async function* () {
+          yield { text: json };
+        })();
+      }
+      return json;
+    },
+    async (baseUrl, capturedCalls) => {
+      // 1. Initial call populates cache for empty excludePaths
+      const r1 = await fetch(`${baseUrl}/api/suggest-paths`, {
+        method: 'POST',
+        headers: VALID_HEADERS,
+        body: JSON.stringify({ answers: DEMO_STUDENT_ANSWERS }),
+      });
+      assert.equal(r1.status, 200);
+      const j1 = (await r1.json()) as {
+        cached: boolean;
+        paths: Array<{
+          howToTestThis?: string;
+          isLowConfidence?: boolean;
+          confidenceNote?: string;
+        }>;
+      };
+      assert.equal(j1.cached, false);
+      assert.equal(capturedCalls.length, 1);
+      assert.equal(capturedCalls[0].temperature, undefined);
+      assert.match(j1.paths[0].howToTestThis ?? '', /15-min mini exercise/i);
+      assert.equal(j1.paths[0].isLowConfidence, true);
+      assert.match(j1.paths[0].confidenceNote ?? '', /starter experiments/i);
+
+      // 2. Providing excludePaths MUST miss the initial cache and pass exclusions in prompt
+      const r2 = await fetch(`${baseUrl}/api/suggest-paths-stream`, {
+        method: 'POST',
+        headers: VALID_HEADERS,
+        body: JSON.stringify({
+          answers: DEMO_STUDENT_ANSWERS,
+          excludePaths: ['Fresh Career 1', 'Fresh Career 2'],
+        }),
+      });
+      assert.equal(r2.status, 200);
+      const streamText = await r2.text();
+      assert.doesNotMatch(streamText, /"cached":true/);
+      assert.equal(capturedCalls.length, 2);
+      assert.match(
+        String(capturedCalls[1].systemInstruction),
+        /Fresh Career 1/
+      );
+
+      // 3. Repeating identical excludePaths hits cache unless forceRefresh: true
+      const r3 = await fetch(`${baseUrl}/api/suggest-paths`, {
+        method: 'POST',
+        headers: VALID_HEADERS,
+        body: JSON.stringify({
+          answers: DEMO_STUDENT_ANSWERS,
+          excludePaths: ['Fresh Career 1', 'Fresh Career 2'],
+        }),
+      });
+      const j3 = (await r3.json()) as { cached: boolean };
+      assert.equal(j3.cached, true);
+      assert.equal(capturedCalls.length, 2);
+
+      const r4 = await fetch(`${baseUrl}/api/suggest-paths`, {
+        method: 'POST',
+        headers: VALID_HEADERS,
+        body: JSON.stringify({
+          answers: DEMO_STUDENT_ANSWERS,
+          excludePaths: ['Fresh Career 1', 'Fresh Career 2'],
+          forceRefresh: true,
+        }),
+      });
+      const j4 = (await r4.json()) as { cached: boolean };
+      assert.equal(j4.cached, false);
+      assert.equal(capturedCalls.length, 3);
+    }
+  );
+});
+
+test('POST /api/find-opportunities returns 502 instead of fabricated listings when groundingChunks is empty', async () => {
+  await withTestServer(
+    async () =>
+      JSON.stringify({
+        summaryNote: 'From model memory only.',
+        opportunities: [
+          {
+            id: 'ungrounded-1',
+            title: 'Made-up Hackathon',
+            organizer: 'Memory',
+            category: 'hackathon',
+            url: 'https://devfolio.co/hackathons',
+          },
+        ],
+      }),
+    async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/find-opportunities`, {
+        method: 'POST',
+        headers: { ...VALID_HEADERS, Origin: baseUrl },
+        body: JSON.stringify({
+          chosenPath: SAMPLE_CAREER_PATHS[0],
+          answers: DEMO_STUDENT_ANSWERS,
+          category: 'all',
+          roadmapSkills: ['HTML'],
+        }),
+      });
+      assert.equal(res.status, 502);
+      const body = (await res.json()) as { error: string };
+      assert.match(body.error, /official listings feed|no verified source/i);
+    }
+  );
+});
+
+test('Server coalesces concurrent uncached suggest-paths & roadmap-week calls and logs hashed cache keys without student text', async () => {
+  const uniqueNote = 'UNIQUE_SECRET_FREE_TEXT_987654';
+  const customAnswers = structuredClone(DEMO_STUDENT_ANSWERS);
+  customAnswers.branch.note = uniqueNote;
+
+  const consoleInfos: string[] = [];
+  const origConsoleInfo = console.info;
+  console.info = (...args: unknown[]) => {
+    consoleInfos.push(args.map((a) => String(a)).join(' '));
+  };
+
+  try {
+    await withTestServer(
+      async ({ req }) => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        const bodyText = JSON.stringify(req.contents ?? '');
+        if (bodyText.includes('Week 1')) {
+          return JSON.stringify(makeWeekPayload(1));
+        }
+        return JSON.stringify(SAMPLE_CAREER_PATHS);
+      },
+      async (baseUrl, capturedCalls) => {
+        const [p1, p2] = await Promise.all([
+          fetch(`${baseUrl}/api/suggest-paths`, {
+            method: 'POST',
+            headers: VALID_HEADERS,
+            body: JSON.stringify({ answers: customAnswers }),
+          }),
+          fetch(`${baseUrl}/api/suggest-paths`, {
+            method: 'POST',
+            headers: VALID_HEADERS,
+            body: JSON.stringify({ answers: customAnswers }),
+          }),
+        ]);
+
+        assert.equal(p1.status, 200);
+        assert.equal(p2.status, 200);
+        assert.equal(
+          capturedCalls.length,
+          1,
+          'Concurrent identical /api/suggest-paths calls should coalesce into 1 Gemini call'
+        );
+
+        const [w1, w2] = await Promise.all([
+          fetch(`${baseUrl}/api/generate-roadmap-week`, {
+            method: 'POST',
+            headers: VALID_HEADERS,
+            body: JSON.stringify({
+              answers: customAnswers,
+              chosenPath: SAMPLE_CAREER_PATHS[0],
+              weekNumber: 1,
+            }),
+          }),
+          fetch(`${baseUrl}/api/generate-roadmap-week`, {
+            method: 'POST',
+            headers: VALID_HEADERS,
+            body: JSON.stringify({
+              answers: customAnswers,
+              chosenPath: SAMPLE_CAREER_PATHS[0],
+              weekNumber: 1,
+            }),
+          }),
+        ]);
+
+        assert.equal(w1.status, 200);
+        assert.equal(w2.status, 200);
+        assert.equal(
+          capturedCalls.length,
+          2,
+          'Concurrent identical /api/generate-roadmap-week calls should coalesce into 1 Gemini call'
+        );
+
+        // Cache hit on third request logs [Cache HIT] without student text
+        const w3 = await fetch(`${baseUrl}/api/generate-roadmap-week`, {
+          method: 'POST',
+          headers: VALID_HEADERS,
+          body: JSON.stringify({
+            answers: customAnswers,
+            chosenPath: SAMPLE_CAREER_PATHS[0],
+            weekNumber: 1,
+          }),
+        });
+        assert.equal(w3.status, 200);
+        const w3Json = (await w3.json()) as { cached: boolean };
+        assert.equal(w3Json.cached, true);
+        assert.equal(capturedCalls.length, 2);
+
+        const allLogs = consoleInfos.join('\n');
+        assert.match(allLogs, /\[Cache MISS\]/);
+        assert.match(allLogs, /\[Cache HIT\]/);
+        assert.equal(
+          allLogs.includes(uniqueNote),
+          false,
+          'Cache logs must never include student free-text answers'
+        );
+      }
+    );
+  } finally {
+    console.info = origConsoleInfo;
+  }
+});
+
+test('createResponseCache uses Upstash Redis when URL+token are configured and falls back cleanly when missing', async () => {
+  const prevRedisUrl = process.env.REDIS_URL;
+  const prevUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
+  const prevToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+
+  try {
+    delete process.env.REDIS_URL;
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+
+    const memCache = createResponseCache();
+    assert.equal(memCache instanceof TtlLruCache, true);
+
+    // Upstash HTTPS URL without REST token falls back cleanly to in-memory TtlLruCache
+    process.env.UPSTASH_REDIS_REST_URL = 'https://example.upstash.io';
+    const noTokenCache = createResponseCache();
+    assert.equal(noTokenCache instanceof TtlLruCache, true);
+
+    // Providing both UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN selects RedisAsyncCache
+    process.env.UPSTASH_REDIS_REST_TOKEN = 'test-token-123';
+    const redisCache = createResponseCache();
+    assert.equal(redisCache instanceof RedisAsyncCache, true);
+
+    // readCachedResponse logs hashed key cleanly
+    const logs: string[] = [];
+    const origInfo = console.info;
+    console.info = (...args: unknown[]) => logs.push(args.join(' '));
+    try {
+      await memCache.set('raw:STUDENT_PII_DO_NOT_LOG', { ok: true });
+      const hit = await readCachedResponse<{ ok: boolean }>(
+        memCache,
+        'unitTest',
+        'raw:STUDENT_PII_DO_NOT_LOG'
+      );
+      assert.equal(hit?.ok, true);
+      assert.match(
+        logs[0] ?? '',
+        /\[Cache HIT\] feature=unitTest key=[0-9a-f]{12} backend=memory/
+      );
+      assert.equal((logs[0] ?? '').includes('STUDENT_PII_DO_NOT_LOG'), false);
+    } finally {
+      console.info = origInfo;
+    }
+  } finally {
+    if (prevRedisUrl === undefined) {
+      delete process.env.REDIS_URL;
+    } else {
+      process.env.REDIS_URL = prevRedisUrl;
+    }
+    if (prevUpstashUrl === undefined) {
+      delete process.env.UPSTASH_REDIS_REST_URL;
+    } else {
+      process.env.UPSTASH_REDIS_REST_URL = prevUpstashUrl;
+    }
+    if (prevToken === undefined) {
+      delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    } else {
+      process.env.UPSTASH_REDIS_REST_TOKEN = prevToken;
+    }
+  }
+});
+
+test('Part D: /api/suggest-paths uses single Gemini call with note-priority prompt and /api/generate-roadmap-week clears githubTip for non-technical paths', async () => {
+  await withTestServer(
+    async ({ callCount }) => {
+      if (callCount === 1) {
+        return JSON.stringify([
+          {
+            id: 'sustainable-fashion-merchandising',
+            title: 'Sustainable Fashion & Thrift Merchandising',
+            domainLabel: 'Fashion · Sustainability + Commerce',
+            whyItFitsYou:
+              'Builds directly on your note that you love thrifting and restyling old clothes.',
+            skillsNeeded: ['Upcycling', 'Visual styling', 'Unit pricing'],
+            honestChallenge: 'Requires building your own visual lookbooks.',
+            howToTestThis: 'Pick 2 old shirts and sketch 3 restyled looks.',
+          },
+          {
+            id: '3d-digital-apparel-designer',
+            title: '3D Digital Apparel & Techwear Designer',
+            domainLabel: 'Bridge · Fashion + 3D Tools',
+            whyItFitsYou:
+              'Blends your CSE background with garment restyling and visual craft.',
+            skillsNeeded: ['CLO 3D basics', 'Pattern layout', 'Color systems'],
+            honestChallenge: 'Learning 3D cloth tools takes early patience.',
+            howToTestThis: 'Explore a 15-minute beginner CLO 3D demo.',
+          },
+          {
+            id: 'circular-brand-marketing',
+            title: 'Circular Brand Storyteller & Social Lead',
+            domainLabel: 'Media · Brand Storytelling',
+            whyItFitsYou:
+              'Turns your thrifting eye into compelling reels and campaigns.',
+            skillsNeeded: ['Canva visual kits', 'Short-form video', 'Copy'],
+            honestChallenge:
+              'Standing out in crowded feeds requires consistency.',
+            howToTestThis: 'Write a 30-second before/after thrift story.',
+          },
+        ]);
+      }
+      return JSON.stringify({
+        weekNumber: 1,
+        theme: 'Thrift Lookbook Sprint',
+        skills: [
+          {
+            name: 'Moodboard Systems',
+            summary: 'Curate palette and fabric references.',
+            resourceName: 'Canva Design School',
+            resourceUrl: 'https://www.canva.com/designschool/',
+          },
+          {
+            name: 'Circular Fashion Intro',
+            summary: 'Understand upcycling value chains.',
+            resourceName: 'SWAYAM',
+            resourceUrl: 'https://swayam.gov.in',
+          },
+          {
+            name: 'Visual Storytelling',
+            summary: 'Frame clean before-after photos.',
+            resourceName: 'Adobe Learn',
+            resourceUrl: 'https://www.adobe.com/learn/',
+          },
+        ],
+        project: {
+          title: '2-Piece Thrift Restyle Mini Lookbook',
+          description: 'Restyle one jacket and photograph 3 wearable angles.',
+          githubTip: 'Push to GitHub README',
+          showcaseTip: 'Compile a 4-slide PDF lookbook on Canva to share.',
+        },
+        tasks: [
+          { id: 'w1-1', label: 'Gather 2 old garments', estimatedTime: '30m' },
+          {
+            id: 'w1-2',
+            label: 'Sketch 3 restyle tweaks',
+            estimatedTime: '45m',
+          },
+          {
+            id: 'w1-3',
+            label: 'Shoot natural-light photos',
+            estimatedTime: '45m',
+          },
+          {
+            id: 'w1-4',
+            label: 'Assemble 4-slide lookbook',
+            estimatedTime: '45m',
+          },
+        ],
+      });
+    },
+    async (baseUrl, capturedCalls) => {
+      const fashionAnswers = structuredClone(DEMO_STUDENT_ANSWERS);
+      fashionAnswers.creativeInterests = {
+        selected: ['Fashion, style & beauty'],
+        note: 'I love thrifting and restyling old clothes',
+      };
+
+      const pathsResp = await fetch(`${baseUrl}/api/suggest-paths`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'SecondCompass',
+        },
+        body: JSON.stringify({ answers: fashionAnswers }),
+      });
+      assert.equal(pathsResp.status, 200);
+      assert.equal(
+        capturedCalls.length,
+        1,
+        'Should not make extra Gemini call for note theme extraction'
+      );
+      const sysPrompt = String(capturedCalls[0]?.systemInstruction ?? '');
+      assert.match(sysPrompt, /STRONGEST signal/i);
+      assert.match(sysPrompt, /Hinglish/i);
+      assert.match(
+        String(capturedCalls[0]?.contents ?? ''),
+        /Typed note \[HIGHEST SIGNAL\].*thrifting and restyling/
+      );
+
+      const weekResp = await fetch(`${baseUrl}/api/generate-roadmap-week`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'SecondCompass',
+        },
+        body: JSON.stringify({
+          answers: fashionAnswers,
+          chosenPath: {
+            id: 'sustainable-fashion-merchandising',
+            title: 'Sustainable Fashion & Thrift Merchandising',
+            domainLabel: 'Fashion · Sustainability + Commerce',
+            whyItFitsYou: 'Loves thrifting and restyling old clothes.',
+            skillsNeeded: ['Upcycling', 'Visual styling', 'Unit pricing'],
+            honestChallenge: 'Needs visual portfolio proof.',
+          },
+          weekNumber: 1,
+        }),
+      });
+      assert.equal(weekResp.status, 200);
+      const weekData = (await weekResp.json()) as {
+        week: {
+          project: { githubTip: string; showcaseTip?: string };
+          skills: Array<{ resourceUrl: string }>;
+        };
+      };
+      assert.equal(weekData.week.project.githubTip, '');
+      assert.equal(
+        weekData.week.project.showcaseTip,
+        'Compile a 4-slide PDF lookbook on Canva to share.'
+      );
+      assert.equal(
+        weekData.week.skills[0].resourceUrl,
+        'https://www.canva.com/designschool/'
+      );
+      assert.match(
+        String(capturedCalls[1]?.systemInstruction ?? ''),
+        /NEVER mention GitHub/i
+      );
+    }
+  );
 });

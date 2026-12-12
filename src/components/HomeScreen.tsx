@@ -4,7 +4,6 @@ import {
   Compass,
   FlaskConical,
   RotateCcw,
-  Trophy,
 } from 'lucide-react';
 import type {
   CareerPathSuggestion,
@@ -54,7 +53,6 @@ export function HomeScreen({
   onStartTryIt,
   onOpenPlan,
   onOpenExplore,
-  onOpenOpportunities,
   onOpenMatches,
   onRetakeQuiz,
   onOpenTriedEntry,
@@ -254,12 +252,8 @@ export function HomeScreen({
         </div>
       )}
 
-      {/* (d) Action row: Explore another career + Hackathons & internships + Retake quiz */}
-      <div
-        className={`mt-5 grid grid-cols-1 gap-3 ${
-          onOpenOpportunities ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
-        }`}
-      >
+      {/* (d) Action row: Explore another career + Retake quiz */}
+      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <button
           type="button"
           onClick={onOpenExplore}
@@ -284,33 +278,6 @@ export function HomeScreen({
             aria-hidden="true"
           />
         </button>
-
-        {onOpenOpportunities && (
-          <button
-            type="button"
-            onClick={onOpenOpportunities}
-            className="card-interactive flex min-h-[56px] items-center justify-between gap-3 rounded-2xl border border-[#DCE2DF] bg-white px-5 py-3.5 text-left hover:border-[#0F766E] hover:bg-[#F7FBF9] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
-          >
-            <div className="flex items-center gap-3">
-              <Trophy
-                className="h-5 w-5 shrink-0 text-[#0F766E]"
-                aria-hidden="true"
-              />
-              <div>
-                <span className="block text-sm font-semibold text-[#17211F]">
-                  Hackathons &amp; internships
-                </span>
-                <span className="block text-xs text-[#4A5954]">
-                  Beginner programs for your path
-                </span>
-              </div>
-            </div>
-            <ArrowRight
-              className="h-4 w-4 shrink-0 text-[#4A5954]"
-              aria-hidden="true"
-            />
-          </button>
-        )}
 
         <button
           type="button"

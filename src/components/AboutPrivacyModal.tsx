@@ -157,11 +157,12 @@ export function AboutPrivacyModal({
             </h3>
             <p className="mt-1.5 text-xs leading-relaxed text-[#4A5954] sm:text-sm">
               Second Compass is an interactive career companion built for
-              first-year engineering students in India who want calm, honest
-              direction without hype. It turns an 8-question check-in into 3
-              tailored creative-tech and engineering directions, a 4-week
-              starter roadmap, 15-minute role try-outs, Doubt Decoder support,
-              and live opportunity checks.
+              first-year engineering and college students across streams in
+              India who want calm, honest direction without hype. It turns an
+              8-question check-in into 3 tailored directions across tech,
+              business, science, design, media, law, health, or bridge fields,
+              with a 4-week starter roadmap, 15-minute role try-outs, and Doubt
+              Decoder support.
             </p>
           </section>
 

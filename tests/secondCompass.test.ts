@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { TtlLruCache, canonicalizePayload } from '../server/cache.ts';
+import {
+  DEFAULT_CACHE_TTL_MS,
+  TtlLruCache,
+  canonicalizePayload,
+} from '../server/cache.ts';
 import { IpConcurrencyLimiter as DirectConcurrencyLimiter } from '../server/concurrency.ts';
 import {
   DailyCapacityExceededError,
@@ -14,6 +18,7 @@ import {
 } from '../server/geminiErrors.ts';
 import {
   extractSafeError,
+  GEMINI_TOTAL_DEADLINE_MS,
   generateWithResilientRetries,
   getGeminiClient,
   IpConcurrencyLimiter,
@@ -22,6 +27,7 @@ import {
 } from '../server/gemini.ts';
 import {
   FALLBACK_RESOURCE_URL,
+  NON_TECH_FALLBACK_RESOURCE_URL,
   normalizePathObj,
   normalizeWeekObj,
   sanitizeTrustedResourceUrl,
@@ -44,13 +50,23 @@ import {
 import {
   RequestValidationError,
   validateFeedbackBody,
+  validateSuggestPathsBody,
 } from '../server/validation.ts';
+import {
+  buildPathsSystemInstruction,
+  isVagueOrUndecidedProfile,
+} from '../server/services/pathsService.ts';
 import {
   buildStarterRoadmapForPath,
   getSampleRoadmapForPath,
   SAMPLE_CAREER_PATHS,
 } from '../src/data/demoSample.ts';
-import { DEMO_STUDENT_ANSWERS } from '../src/data/questions.ts';
+import {
+  computeAnswersHash,
+  createEmptyAnswers,
+  DEMO_STUDENT_ANSWERS,
+  QUESTION_KEYS,
+} from '../src/data/questions.ts';
 import {
   CSRF_REQUEST_HEADERS,
   decodeDoubt,
@@ -61,6 +77,8 @@ import {
   streamRoadmapWeek,
   streamSuggestedPaths,
 } from '../src/services/api.ts';
+import { dedupeInFlight, postJson } from '../src/services/httpClient.ts';
+import { isTechnicalCareerPath } from '../src/utils/pathDomain.ts';
 import {
   clearGeminiLogs,
   getLastGeminiLogs,
@@ -1542,4 +1560,285 @@ test('validateFeedbackBody accepts valid anonymous feedback and rejects invalid 
       }),
     RequestValidationError
   );
+});
+
+test('computeAnswersHash changes for every question (selected and free-text note) and survives localStorage round-trip', () => {
+  const baseline = structuredClone(DEMO_STUDENT_ANSWERS);
+  const baseHash = computeAnswersHash(baseline);
+
+  assert.ok(baseHash.length > 10 && baseHash.length <= 120);
+
+  // Changing any single question's selected option or note must yield a distinct hash
+  for (const key of QUESTION_KEYS) {
+    const changedOption = structuredClone(baseline);
+    changedOption[key].selected = [
+      ...changedOption[key].selected,
+      `Unique Option ${key}`,
+    ];
+    assert.notEqual(
+      computeAnswersHash(changedOption),
+      baseHash,
+      `Expected selected option change on "${key}" to change cache hash`
+    );
+
+    const changedNote = structuredClone(baseline);
+    changedNote[key].note = `${changedNote[key].note} extra detail for ${key}`;
+    assert.notEqual(
+      computeAnswersHash(changedNote),
+      baseHash,
+      `Expected note change on "${key}" to change cache hash`
+    );
+  }
+
+  // Reordering selected options or adding extra spaces normalizes to the same hash
+  const reordered = structuredClone(baseline);
+  reordered.freeTime.selected = [...reordered.freeTime.selected].reverse();
+  reordered.branch.note = `  ${reordered.branch.note}   `;
+  assert.equal(computeAnswersHash(reordered), baseHash);
+
+  // Full localStorage save -> load round-trip preserves exact hash without 120-char truncation mismatch
+  const mem = createMemoryStorage();
+  const saved = createInitialState();
+  saved.stage = 'suggest';
+  saved.answers = baseline;
+  saved.suggestedPaths = SAMPLE_CAREER_PATHS;
+  saved.pathsAnswersHash = baseHash;
+  saveStudentState(saved, mem);
+
+  const reloaded = loadStudentState(mem);
+  assert.equal(reloaded.pathsAnswersHash, computeAnswersHash(reloaded.answers));
+});
+
+test('isVagueOrUndecidedProfile detects exploratory low-confidence answers and validateSuggestPathsBody handles excludePaths', () => {
+  const vague = createEmptyAnswers();
+  vague.branch = {
+    selected: ['Still undecided / First-year common'],
+    note: 'honestly still figuring out what I like',
+  };
+  vague.imaginedWork = {
+    selected: ['Honestly still foggy — surprise me'],
+    note: '',
+  };
+
+  assert.equal(isVagueOrUndecidedProfile(vague), true);
+  assert.equal(isVagueOrUndecidedProfile(DEMO_STUDENT_ANSWERS), false);
+
+  const parsed = validateSuggestPathsBody({
+    answers: DEMO_STUDENT_ANSWERS,
+    excludePaths: ['Creative Technologist & UI Engineer', 'Data Storyteller'],
+    forceRefresh: true,
+  });
+  assert.deepEqual(parsed.excludePaths, [
+    'Creative Technologist & UI Engineer',
+    'Data Storyteller',
+  ]);
+  assert.equal(parsed.forceRefresh, true);
+});
+
+test('GEMINI_TOTAL_DEADLINE_MS is 90s, DEFAULT_CACHE_TTL_MS is 7 days, and postJson/dedupeInFlight coalesce concurrent calls with independent AbortSignals', async () => {
+  assert.equal(GEMINI_TOTAL_DEADLINE_MS, 90_000);
+  assert.equal(DEFAULT_CACHE_TTL_MS, 7 * 24 * 60 * 60 * 1000);
+
+  // 1. Direct dedupeInFlight test: two callers share one underlying factory execution even with individual signals
+  let factoryCalls = 0;
+  let sharedAborted = false;
+  const c1 = new AbortController();
+  const c2 = new AbortController();
+
+  const p1 = dedupeInFlight(
+    'test-coalesce-signal',
+    (sharedSignal) => {
+      factoryCalls++;
+      sharedSignal.addEventListener('abort', () => {
+        sharedAborted = true;
+      });
+      return new Promise<string>((resolve) => {
+        setTimeout(() => resolve('shared-ok'), 35);
+      });
+    },
+    c1.signal
+  );
+
+  const p2 = dedupeInFlight(
+    'test-coalesce-signal',
+    () => {
+      factoryCalls++;
+      return Promise.resolve('should-not-run');
+    },
+    c2.signal
+  );
+
+  // Aborting caller 1 rejects caller 1 immediately without aborting caller 2
+  c1.abort();
+  await assert.rejects(p1, (err: Error) => err.name === 'AbortError');
+  assert.equal(sharedAborted, false);
+  assert.equal(await p2, 'shared-ok');
+  assert.equal(factoryCalls, 1);
+
+  // 2. postJson with identical dedupeKey and different AbortSignals only calls fetch once
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls++;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    return new Response(JSON.stringify({ ok: true, num: 42 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof fetch;
+
+  try {
+    const req1Ctrl = new AbortController();
+    const req2Ctrl = new AbortController();
+    const [res1, res2] = await Promise.all([
+      postJson<{ ok: boolean; num: number }>(
+        '/api/test-coalesce',
+        { hello: 1 },
+        'testCoalesce',
+        { dedupeKey: 'post-coalesce-1', signal: req1Ctrl.signal }
+      ),
+      postJson<{ ok: boolean; num: number }>(
+        '/api/test-coalesce',
+        { hello: 1 },
+        'testCoalesce',
+        { dedupeKey: 'post-coalesce-1', signal: req2Ctrl.signal }
+      ),
+    ]);
+    assert.equal(fetchCalls, 1);
+    assert.equal(res1.num, 42);
+    assert.equal(res2.num, 42);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('Part D: pathDomain classification, non-tech resource allowlist, Q2 answer hashing, and typed-note priority', () => {
+  // 1. Technical vs non-technical path detection
+  assert.equal(
+    isTechnicalCareerPath({
+      title: 'Design Engineering & Interactive UI',
+      domainLabel: 'Creative Tech · Visuals + Code',
+      skillsNeeded: ['HTML & CSS', 'React'],
+    }),
+    true
+  );
+  assert.equal(
+    isTechnicalCareerPath({
+      title: 'Sustainable Fashion & Upcycling Strategist',
+      domainLabel: 'Fashion · Merchandising + Sustainability',
+      skillsNeeded: ['Garment restyling', 'Brand storytelling', 'Pricing'],
+    }),
+    false
+  );
+  assert.equal(
+    isTechnicalCareerPath({
+      title: 'Corporate Finance & Valuation Analyst',
+      domainLabel: 'Commerce · Finance & Markets',
+      skillsNeeded: ['Financial statements', 'Excel modeling', 'Valuation'],
+    }),
+    false
+  );
+
+  // 2. Trusted free-learning domains across new streams
+  assert.equal(
+    sanitizeTrustedResourceUrl('https://zerodha.com/varsity/module/stocks/'),
+    'https://zerodha.com/varsity/module/stocks/'
+  );
+  assert.equal(
+    sanitizeTrustedResourceUrl('https://www.canva.com/designschool/'),
+    'https://www.canva.com/designschool/'
+  );
+  assert.equal(
+    sanitizeTrustedResourceUrl('https://prsindia.org/billtrack'),
+    'https://prsindia.org/billtrack'
+  );
+  assert.equal(
+    sanitizeTrustedResourceUrl('https://openwho.org/courses'),
+    'https://openwho.org/courses'
+  );
+
+  // Non-technical normalizeWeekObj strips GitHub tips and uses non-tech fallback URL
+  const fashionWeek = normalizeWeekObj(
+    {
+      weekNumber: 1,
+      theme: 'Upcycling Starter',
+      skills: [
+        {
+          name: 'Lookbook Styling',
+          summary: 'Curate 3 thrift outfits.',
+          resourceName: 'Unverified Blog',
+          resourceUrl: 'https://untrusted-site.example/post',
+        },
+      ],
+      project: {
+        title: 'Denim Upcycle Lookbook',
+        description: 'Document a 3-piece restyle with photos.',
+        githubTip: 'Push to GitHub README',
+        showcaseTip: 'Share as a 4-page Canva PDF lookbook.',
+      },
+      tasks: [{ id: 'w1-1', label: 'Pick 2 old shirts', estimatedTime: '30m' }],
+    },
+    1,
+    false
+  );
+  assert.equal(fashionWeek.project.githubTip, '');
+  assert.equal(
+    fashionWeek.project.showcaseTip,
+    'Share as a 4-page Canva PDF lookbook.'
+  );
+  assert.equal(
+    fashionWeek.skills[0].resourceUrl,
+    NON_TECH_FALLBACK_RESOURCE_URL
+  );
+
+  // 3. Cache & client answer hashes react to Q2 chip & English/Hinglish note changes
+  const p1 = createEmptyAnswers();
+  p1.branch = { selected: ['CSE, IT & Software Engineering'], note: '' };
+  p1.creativeInterests = {
+    selected: ['Fashion, style & beauty'],
+    note: 'I love thrifting and restyling old clothes',
+  };
+  const p2 = structuredClone(p1);
+  p2.creativeInterests.note =
+    'Main campus me thrifting aur kapde restyle karta hoon';
+  assert.notEqual(computeAnswersHash(p1), computeAnswersHash(p2));
+  assert.notEqual(canonicalizePayload(p1), canonicalizePayload(p2));
+
+  // 4. Concrete typed note prevents false vague/low-confidence downgrade even if "Something else" pill was chosen
+  const thriftOnlyNote = sanitizeAnswersPayload({
+    branch: { selected: ['Other (type it)'], note: '' },
+    creativeInterests: {
+      selected: ["Something else (I'll type it)"],
+      note: 'I love thrifting and restyling old clothes',
+    },
+    semester: { selected: ['Semester 1 — just getting started'], note: '' },
+    techSkills: { selected: ['Starting completely from scratch'], note: '' },
+    freeTime: { selected: ['Still figuring out'], note: '' },
+    studyDislikes: { selected: ['Still figuring out'], note: '' },
+    weeklyHours: { selected: ['4–6 hours / week (a few evenings)'], note: '' },
+    imaginedWork: { selected: ['Still figuring out — surprise me'], note: '' },
+  })!;
+  assert.equal(isVagueOrUndecidedProfile(thriftOnlyNote), false);
+
+  // New "Still figuring out" / "Not sure yet" without concrete notes triggers exploratory mode
+  const stillFiguring = sanitizeAnswersPayload({
+    branch: { selected: ['Still figuring out'], note: '' },
+    creativeInterests: { selected: ['Not sure yet'], note: '' },
+    semester: { selected: ['Still figuring out'], note: '' },
+    techSkills: { selected: ['Starting completely from scratch'], note: '' },
+    freeTime: { selected: ['Still figuring out'], note: '' },
+    studyDislikes: { selected: ['Still figuring out'], note: '' },
+    weeklyHours: { selected: ['Still figuring out'], note: '' },
+    imaginedWork: { selected: ['Still figuring out — surprise me'], note: '' },
+  })!;
+  assert.equal(isVagueOrUndecidedProfile(stillFiguring), true);
+
+  // System prompt instructs typed-note priority, Hinglish/3-theme extraction, and bridge careers
+  const sysInstr = buildPathsSystemInstruction({
+    isVague: false,
+    excludePaths: [],
+  });
+  assert.match(sysInstr, /STRONGEST signal/i);
+  assert.match(sysInstr, /Hinglish/i);
+  assert.match(sysInstr, /bridge careers/i);
 });

@@ -6,10 +6,6 @@ import {
   type Dispatch,
   type SetStateAction,
 } from 'react';
-import {
-  buildStarterRoadmapForPath,
-  SAMPLE_CAREER_PATHS,
-} from '../data/demoSample';
 import { computeAnswersHash } from '../data/questions';
 import { streamSuggestedPaths } from '../services/api';
 import type { DiscoverAnswers, StudentState } from '../types/career';
@@ -30,11 +26,16 @@ export function usePathSuggestions({
   const [suggestError, setSuggestError] = useState<string | null>(null);
   const activeSuggestKeyRef = useRef<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const shownHistoryRef = useRef<{ hash: string; labels: string[] }>({
+    hash: '',
+    labels: [],
+  });
 
   const resetSuggestState = useCallback(() => {
     controllerRef.current?.abort();
     controllerRef.current = null;
     activeSuggestKeyRef.current = null;
+    shownHistoryRef.current = { hash: '', labels: [] };
     setSuggestError(null);
     setSuggestLoading(false);
   }, []);
@@ -49,30 +50,34 @@ export function usePathSuggestions({
   const runSuggestPaths = useCallback(
     async (
       answersToUse: DiscoverAnswers,
-      options?: { forceRefresh?: boolean; targetStage?: 'home' | 'suggest' }
+      options?: { forceRefresh?: boolean; excludePaths?: string[] }
     ) => {
-      const targetStage = options?.targetStage ?? 'suggest';
       const hash = computeAnswersHash(answersToUse);
       const hasCached = pathsAnswersHash === hash && suggestedPathsCount > 0;
       if (
         !options?.forceRefresh &&
         (hasCached || activeSuggestKeyRef.current === hash)
       ) {
-        setState((prev) => {
-          const top = prev.suggestedPaths[0] ?? null;
-          const nextChosenId = prev.chosenPathId ?? top?.id ?? null;
-          const nextRoadmap =
-            prev.roadmap.length > 0 || !top
-              ? prev.roadmap
-              : buildStarterRoadmapForPath(top);
-          return {
-            ...prev,
-            stage: targetStage,
-            chosenPathId: nextChosenId,
-            roadmap: nextRoadmap,
-          };
-        });
+        setState((prev) => ({
+          ...prev,
+          stage: 'suggest',
+        }));
         return;
+      }
+
+      if (shownHistoryRef.current.hash !== hash) {
+        shownHistoryRef.current = { hash, labels: [] };
+      }
+      const nextExcluded = Array.from(
+        new Set([
+          ...shownHistoryRef.current.labels,
+          ...(options?.excludePaths ?? []),
+        ])
+      ).slice(-15);
+      if (options?.forceRefresh) {
+        shownHistoryRef.current = { hash, labels: nextExcluded };
+      } else {
+        shownHistoryRef.current = { hash, labels: [] };
       }
 
       controllerRef.current?.abort();
@@ -95,6 +100,8 @@ export function usePathSuggestions({
 
       try {
         const streamedPaths = await streamSuggestedPaths(answersToUse, {
+          excludePaths: options?.forceRefresh ? nextExcluded : [],
+          forceRefresh: Boolean(options?.forceRefresh),
           signal: controller.signal,
           onPath: (pathItem) => {
             setState((prev) => ({
@@ -104,45 +111,35 @@ export function usePathSuggestions({
           },
         });
 
-        setState((prev) => {
-          const top = streamedPaths[0] ?? null;
-          const shouldLandHome = targetStage === 'home' && top !== null;
-          return {
-            ...prev,
-            stage: targetStage,
-            pathsAnswersHash: hash,
-            suggestedPaths: streamedPaths,
-            chosenPathId: shouldLandHome ? top.id : prev.chosenPathId,
-            roadmap: shouldLandHome
-              ? buildStarterRoadmapForPath(top)
-              : prev.roadmap,
-            isSampleResult: false,
-          };
-        });
+        const accumulated = Array.from(
+          new Set([
+            ...(options?.forceRefresh ? nextExcluded : []),
+            ...streamedPaths.map((p) => `${p.title} (${p.domainLabel})`),
+          ])
+        ).slice(-15);
+        shownHistoryRef.current = { hash, labels: accumulated };
+
+        setState((prev) => ({
+          ...prev,
+          stage: 'suggest',
+          pathsAnswersHash: hash,
+          suggestedPaths: streamedPaths,
+          chosenPathId: null,
+          isSampleResult: false,
+        }));
       } catch (err) {
         if (isAbortError(err)) {
           return;
         }
         setSuggestError(toFriendlyErrorMessage(err));
-        setState((prev) => {
-          const paths =
-            prev.suggestedPaths.length > 0
-              ? prev.suggestedPaths
-              : SAMPLE_CAREER_PATHS;
-          const top = paths[0] ?? null;
-          return {
-            ...prev,
-            stage: targetStage,
-            isSampleResult: true,
-            suggestedPaths: paths,
-            chosenPathId:
-              targetStage === 'home' && top ? top.id : prev.chosenPathId,
-            roadmap:
-              targetStage === 'home' && top
-                ? buildStarterRoadmapForPath(top)
-                : prev.roadmap,
-          };
-        });
+        setState((prev) => ({
+          ...prev,
+          stage: 'suggest',
+          isSampleResult: false,
+          suggestedPaths: [],
+          chosenPathId: null,
+          roadmap: [],
+        }));
       } finally {
         if (activeSuggestKeyRef.current === hash) {
           activeSuggestKeyRef.current = null;

@@ -131,6 +131,7 @@ export default function App() {
     runSuggestPaths,
     runGenerateRoadmap,
     handleRetrySingleWeek,
+    handleSelectWeek,
     handleTryDemo,
     handleUpdateAnswer,
     handleToggleTask,
@@ -148,11 +149,6 @@ export default function App() {
     handleRetrySubmitTryItAnswer,
     handleSelectTryItRating,
     closeTryIt,
-    opportunitiesLoading,
-    opportunitiesError,
-    handleLoadOpportunities,
-    handleToggleOpportunityStatus,
-    handleAskOpportunityPrep,
     handleRestoreBackupState,
     handleRetakeQuiz,
     handleConfirmStartOver,
@@ -162,9 +158,6 @@ export default function App() {
   const [planSubView, setPlanSubView] = useState<
     'weekly' | 'overview' | 'opportunities'
   >('weekly');
-  const [exploreTab, setExploreTab] = useState<'careers' | 'opportunities'>(
-    'careers'
-  );
   const [aboutPrivacyOpen, setAboutPrivacyOpen] = useState(false);
   const [aboutSection, setAboutSection] = useState<'about' | 'feedback'>(
     'about'
@@ -376,17 +369,7 @@ export default function App() {
                       handleNavigate('plan');
                     }}
                     onOpenExplore={() => {
-                      setExploreTab('careers');
                       handleNavigate('explore');
-                    }}
-                    onOpenOpportunities={() => {
-                      if (chosenPath && state.roadmap.length > 0) {
-                        setPlanSubView('opportunities');
-                        handleNavigate('plan');
-                      } else {
-                        setExploreTab('opportunities');
-                        handleNavigate('explore');
-                      }
                     }}
                     onOpenMatches={() => handleNavigate('suggest')}
                     onRetakeQuiz={handleRetakeQuiz}
@@ -406,9 +389,7 @@ export default function App() {
                     }
                     onUpdateAnswer={handleUpdateAnswer}
                     onComplete={() => {
-                      void runSuggestPaths(state.answers, {
-                        targetStage: 'home',
-                      });
+                      void runSuggestPaths(state.answers);
                     }}
                     onTryDemo={handleTryDemo}
                     onOpenAsk={() => handleNavigate('ask')}
@@ -429,7 +410,9 @@ export default function App() {
                     onRegenerate={() =>
                       void runSuggestPaths(state.answers, {
                         forceRefresh: true,
-                        targetStage: 'suggest',
+                        excludePaths: state.suggestedPaths.map(
+                          (p) => `${p.title} (${p.domainLabel})`
+                        ),
                       })
                     }
                     onOpenRoadmap={() => handleNavigate('plan')}
@@ -452,19 +435,6 @@ export default function App() {
                     onStartTryIt={handleStartTryIt}
                     onBuildPlan={(path) => void runGenerateRoadmap(path)}
                     onTakeQuiz={handleRetakeQuiz}
-                    activeCareerPath={chosenPath}
-                    opportunitiesByKey={state.opportunitiesByKey}
-                    opportunityStatusById={state.opportunityStatusById}
-                    opportunitiesLoading={opportunitiesLoading}
-                    opportunitiesError={opportunitiesError}
-                    isDemoSample={state.isSampleResult}
-                    exploreTab={exploreTab}
-                    onExploreTabChange={setExploreTab}
-                    onLoadOpportunities={(params) =>
-                      void handleLoadOpportunities(params)
-                    }
-                    onSetOpportunityStatus={handleToggleOpportunityStatus}
-                    onAskOpportunityPrep={handleAskOpportunityPrep}
                   />
                 )}
 
@@ -493,12 +463,7 @@ export default function App() {
                     skillStatusOverrides={skillOverrides}
                     fullState={state}
                     onRestoreState={handleRestoreBackupState}
-                    onSelectWeek={(weekNum) =>
-                      setState((prev) => ({
-                        ...prev,
-                        activeWeekNumber: weekNum,
-                      }))
-                    }
+                    onSelectWeek={(weekNum) => void handleSelectWeek(weekNum)}
                     onToggleTask={handleToggleTask}
                     onToggleSkillStatus={handleToggleSkillStatus}
                     onAddSkillToWeek={handleAddSkillToWeek}
@@ -527,17 +492,8 @@ export default function App() {
                     onBackToPaths={() => handleNavigate('suggest')}
                     onOpenExplore={() => handleNavigate('explore')}
                     onStartQuiz={handleRetakeQuiz}
-                    opportunitiesByKey={state.opportunitiesByKey}
-                    opportunityStatusById={state.opportunityStatusById}
-                    opportunitiesLoading={opportunitiesLoading}
-                    opportunitiesError={opportunitiesError}
                     subView={planSubView}
                     onSubViewChange={setPlanSubView}
-                    onLoadOpportunities={(params) =>
-                      void handleLoadOpportunities(params)
-                    }
-                    onSetOpportunityStatus={handleToggleOpportunityStatus}
-                    onAskOpportunityPrep={handleAskOpportunityPrep}
                   />
                 )}
 
@@ -550,6 +506,8 @@ export default function App() {
                     streamedWeekOneTheme={streamedWeekOneTheme}
                     isSampleResult={state.isSampleResult}
                     isLoadingWeekOne={weekOneLoading}
+                    activeWeekNumber={state.activeWeekNumber}
+                    onSelectWeek={(weekNum) => void handleSelectWeek(weekNum)}
                     onRetryWeek={(weekNum) =>
                       void handleRetrySingleWeek(weekNum)
                     }
@@ -584,12 +542,7 @@ export default function App() {
                     chatError={chatError}
                     fullState={state}
                     onRestoreState={handleRestoreBackupState}
-                    onSelectWeek={(weekNum) =>
-                      setState((prev) => ({
-                        ...prev,
-                        activeWeekNumber: weekNum,
-                      }))
-                    }
+                    onSelectWeek={(weekNum) => void handleSelectWeek(weekNum)}
                     onToggleTask={handleToggleTask}
                     onToggleHonestMode={() =>
                       setState((prev) => ({

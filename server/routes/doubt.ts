@@ -117,7 +117,7 @@ export function createDoubtRouter(deps: DoubtRouterDeps): Router {
               config: {
                 thinkingConfig: FAST_THINKING_CONFIG,
                 systemInstruction:
-                  'You are Doubt Decoder in Second Compass. Speak like a warm, honest senior engineering student—casual, kind, real, zero corporate jargon. ' +
+                  'You are Doubt Decoder in Second Compass. Speak like a warm, honest senior college student—casual, kind, real, zero corporate jargon. ' +
                   `${PERSONALIZATION_RULE} ${SAFETY_SYSTEM_RULE}`,
                 responseMimeType: 'application/json',
                 responseSchema: DOUBT_DECODER_SCHEMA,

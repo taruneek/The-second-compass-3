@@ -15,7 +15,6 @@ import type {
   StudentState,
 } from '../types/career';
 import { CareerAgentDashboard } from './CareerAgentDashboard';
-import { OpportunitiesPanel } from './OpportunitiesPanel';
 import { RoadmapView } from './RoadmapView';
 import { SkillGapChecklist } from './SkillGapChecklist';
 
@@ -114,15 +113,8 @@ export function PlanView({
   onBackToPaths,
   onOpenExplore,
   onStartQuiz,
-  opportunitiesByKey = {},
-  opportunityStatusById = {},
-  opportunitiesLoading = false,
-  opportunitiesError = null,
   subView: controlledSubView,
   onSubViewChange,
-  onLoadOpportunities,
-  onSetOpportunityStatus,
-  onAskOpportunityPrep,
   fullState,
   onRestoreState,
 }: PlanViewProps) {
@@ -135,7 +127,7 @@ export function PlanView({
     onSubViewChange?.(next);
   };
 
-  if (!chosenPath || roadmap.length === 0) {
+  if (!chosenPath) {
     return (
       <section className="mx-auto max-w-2xl px-4 pb-24 pt-10 sm:px-6 sm:pt-14">
         <div className="rounded-3xl border border-[#DCE2DF] bg-white p-6 text-center sm:p-10">
@@ -172,6 +164,28 @@ export function PlanView({
     );
   }
 
+  if (roadmap.length === 0) {
+    return (
+      <RoadmapView
+        chosenPath={chosenPath}
+        roadmap={roadmap}
+        loadingWeeks={loadingWeeks}
+        failedWeeks={failedWeeks}
+        streamedWeekOneTheme={streamedWeekOneTheme}
+        isSampleResult={isSampleResult}
+        isLoadingWeekOne={isLoadingWeekOne}
+        activeWeekNumber={activeWeekNumber}
+        onSelectWeek={onSelectWeek}
+        onRetryWeek={onRetryWeek}
+        onRefreshLiveRoadmap={onRefreshLiveRoadmap}
+        onBackToPaths={onBackToPaths}
+        onOpenAgent={() => setSubView('weekly')}
+      />
+    );
+  }
+
+  const effectiveSubView = subView === 'opportunities' ? 'weekly' : subView;
+
   return (
     <>
       <div className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 sm:pt-8">
@@ -183,10 +197,10 @@ export function PlanView({
           >
             <button
               type="button"
-              aria-pressed={subView === 'weekly'}
+              aria-pressed={effectiveSubView === 'weekly'}
               onClick={() => setSubView('weekly')}
               className={`min-h-[40px] rounded-xl px-4 py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
-                subView === 'weekly'
+                effectiveSubView === 'weekly'
                   ? 'bg-white text-[#17211F] shadow-xs'
                   : 'text-[#4A5954] hover:text-[#17211F]'
               }`}
@@ -195,47 +209,31 @@ export function PlanView({
             </button>
             <button
               type="button"
-              aria-pressed={subView === 'overview'}
+              aria-pressed={effectiveSubView === 'overview'}
               onClick={() => setSubView('overview')}
               className={`min-h-[40px] rounded-xl px-4 py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
-                subView === 'overview'
+                effectiveSubView === 'overview'
                   ? 'bg-white text-[#17211F] shadow-xs'
                   : 'text-[#4A5954] hover:text-[#17211F]'
               }`}
             >
               Full 4-week overview
             </button>
-            {onLoadOpportunities && (
-              <button
-                type="button"
-                aria-pressed={subView === 'opportunities'}
-                onClick={() => setSubView('opportunities')}
-                className={`min-h-[40px] rounded-xl px-4 py-1.5 text-xs font-semibold transition-colors sm:text-sm ${
-                  subView === 'opportunities'
-                    ? 'bg-white text-[#17211F] shadow-xs'
-                    : 'text-[#4A5954] hover:text-[#17211F]'
-                }`}
-              >
-                Hackathons &amp; Internships
-              </button>
-            )}
           </div>
         </div>
 
-        {subView !== 'opportunities' && (
-          <SkillGapChecklist
-            careerTitle={chosenPath.title}
-            skills={chosenPath.skillsNeeded}
-            answers={answers}
-            statusOverrides={skillStatusOverrides}
-            activeWeekNumber={activeWeekNumber}
-            onToggleSkillStatus={onToggleSkillStatus}
-            onAddSkillToWeek={onAddSkillToWeek}
-          />
-        )}
+        <SkillGapChecklist
+          careerTitle={chosenPath.title}
+          skills={chosenPath.skillsNeeded}
+          answers={answers}
+          statusOverrides={skillStatusOverrides}
+          activeWeekNumber={activeWeekNumber}
+          onToggleSkillStatus={onToggleSkillStatus}
+          onAddSkillToWeek={onAddSkillToWeek}
+        />
       </div>
 
-      {subView === 'weekly' ? (
+      {effectiveSubView === 'weekly' ? (
         <CareerAgentDashboard
           answers={answers}
           chosenPath={chosenPath}
@@ -265,7 +263,7 @@ export function PlanView({
           onRetryChat={onRetryChat}
           onOpenRoadmap={() => setSubView('overview')}
         />
-      ) : subView === 'overview' ? (
+      ) : (
         <RoadmapView
           chosenPath={chosenPath}
           roadmap={roadmap}
@@ -274,26 +272,14 @@ export function PlanView({
           streamedWeekOneTheme={streamedWeekOneTheme}
           isSampleResult={isSampleResult}
           isLoadingWeekOne={isLoadingWeekOne}
+          activeWeekNumber={activeWeekNumber}
+          onSelectWeek={onSelectWeek}
           onRetryWeek={onRetryWeek}
           onRefreshLiveRoadmap={onRefreshLiveRoadmap}
           onBackToPaths={onBackToPaths}
           onOpenAgent={() => setSubView('weekly')}
         />
-      ) : onLoadOpportunities ? (
-        <OpportunitiesPanel
-          careerKey={chosenPath.id}
-          careerTitle={chosenPath.title}
-          chosenPath={chosenPath}
-          opportunitiesByKey={opportunitiesByKey}
-          opportunityStatusById={opportunityStatusById}
-          isLoading={opportunitiesLoading}
-          error={opportunitiesError}
-          isDemoSample={isSampleResult}
-          onLoadOpportunities={onLoadOpportunities}
-          onSetOpportunityStatus={onSetOpportunityStatus}
-          onAskPrep={onAskOpportunityPrep}
-        />
-      ) : null}
+      )}
     </>
   );
 }

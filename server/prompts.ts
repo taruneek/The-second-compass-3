@@ -1,4 +1,5 @@
 import { Type } from '@google/genai';
+import { isTechnicalCareerPath } from '../src/utils/pathDomain.ts';
 import { sanitizeStringArray, sanitizeText } from '../src/utils/sanitize.ts';
 
 export interface SanitizedAnswerEntry {
@@ -14,17 +15,17 @@ export const PROMPT_INJECTION_GUARD =
 export const PERSONALIZATION_RULE = `Always refer directly to the student's own quiz answers and own words. Never give generic advice that would fit any student. Be specific and honest, including what is hard about a path. Never invent facts, statistics, fake course names, deadlines, or links. ${PROMPT_INJECTION_GUARD}`;
 
 export const CONCISE_BUDGET_RULE =
-  "Keep every output crisp and concise: 'whyItFitsYou' max 2 sentences, each skill summary max 12 words, and each project description max 2 sentences. No long explanations.";
+  "Keep outputs compact and scannable: 'whyItFitsYou' max 2 short sentences, each skill summary max 10 words, project description max 1-2 short sentences, and each checklist task max 8 words.";
 
 const ANSWER_LABELS: Record<string, string> = {
-  branch: 'Engineering Branch',
-  semester: 'Current Semester',
+  branch: 'Stream / Branch',
+  creativeInterests: 'Interests (up to 3 + note)',
+  semester: 'College Stage',
+  techSkills: 'Strengths & Tried Skills',
   freeTime: 'Free-Time Enjoyments',
-  creativeInterests: 'Creative Interests',
-  techSkills: 'Existing Tech Skills',
   studyDislikes: 'Dislikes About Studying',
   weeklyHours: 'Weekly Time Budget',
-  imaginedWork: 'Imagined Future Work',
+  imaginedWork: 'Desired Work Style',
 };
 
 /**
@@ -83,27 +84,31 @@ export function formatAnswersSummary(answers: SanitizedAnswersMap): string {
       const selected = hasSelected
         ? wrapStudentInputArray(entry.selected, 100)
         : '';
-      const note = hasNote ? `Note: ${wrapStudentInput(entry.note, 240)}` : '';
+      const noteLabel =
+        key === 'creativeInterests' || key === 'branch'
+          ? 'Typed note [HIGHEST SIGNAL]'
+          : 'Note';
+      const note = hasNote
+        ? `${noteLabel}: ${wrapStudentInput(entry.note, 240)}`
+        : '';
       return `- ${label}: ${[selected, note].filter(Boolean).join(' | ')}`;
     })
     .filter((line): line is string => line !== null);
 
-  return lines.length > 0
-    ? lines.join('\n')
-    : '- First-year engineering student';
+  return lines.length > 0 ? lines.join('\n') : '- First-year college student';
 }
 
 export function formatFocusedSnapshot(
   answers: SanitizedAnswersMap | null
 ): string {
   if (!answers) {
-    return 'First-year engineering student';
+    return 'First-year college student';
   }
   const keys = [
     'branch',
+    'creativeInterests',
     'semester',
     'techSkills',
-    'creativeInterests',
     'studyDislikes',
     'weeklyHours',
     'imaginedWork',
@@ -120,9 +125,7 @@ export function formatFocusedSnapshot(
       return val ? `${k}: ${val}` : null;
     })
     .filter((v): v is string => v !== null);
-  return parts.length > 0
-    ? parts.join(' | ')
-    : 'First-year engineering student';
+  return parts.length > 0 ? parts.join(' | ') : 'First-year college student';
 }
 
 export function formatDoubtsSummary(rawDoubts: unknown): string {
@@ -163,19 +166,43 @@ export function buildWeekPrompt(params: {
   weekNumber: number;
   weekOneContext: string;
 }) {
-  const progressionGuide: Record<number, string> = {
-    1: 'Week 1: Gentle hands-on start & first small win avoiding their study dislikes.',
-    2: 'Week 2: Core practice building directly on Week 1.',
-    3: 'Week 3: Combine skills into a sharper interactive build.',
-    4: 'Week 4: Polish mini-capstone, clean GitHub README, and reflect.',
-  };
+  const isTechnical = isTechnicalCareerPath({
+    title: params.pathTitle,
+    domainLabel: params.pathDomain,
+    skillsNeeded: params.skillsList
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+  });
 
-  const safeTitle = wrapStudentInput(params.pathTitle, 100);
-  const safeDomain = wrapStudentInput(params.pathDomain, 60);
-  const safeFit = wrapStudentInput(params.pathFit, 220);
-  const safeSkills = wrapStudentInput(params.skillsList, 200);
+  const progressionGuide: Record<number, string> = isTechnical
+    ? {
+        1: 'Week 1: Gentle hands-on start & first small win avoiding their study dislikes.',
+        2: 'Week 2: Core practice building directly on Week 1.',
+        3: 'Week 3: Combine skills into a sharper interactive build.',
+        4: 'Week 4: Polish mini-capstone, clean GitHub README, and reflect.',
+      }
+    : {
+        1: 'Week 1: Gentle hands-on start & first small win (no heavy theory) avoiding their study dislikes.',
+        2: 'Week 2: Core craft practice building directly on Week 1.',
+        3: 'Week 3: Create a real portfolio piece, case study, mood board, pitch deck, mock brief, or mini event.',
+        4: 'Week 4: Polish your showcase artifact, share it for feedback or micro-internship outreach, and reflect.',
+      };
+
+  const domainProjectRule = isTechnical
+    ? '1 mini-project (1-2 short sentences + 1 short githubTip on repo & README; leave showcaseTip empty).'
+    : '1 field-appropriate non-technical mini-project (e.g. portfolio piece, case study, mood board, pitch deck, research brief, content series, or small event) with 1-2 short sentences + 1 short showcaseTip on how to package/present it; set githubTip to "" (NEVER mention GitHub or coding repos for non-technical paths).';
+
+  const domainResourceRule = isTechnical
+    ? 'real FREE https:// landing/guide URL on developer.mozilla.org, web.dev, react.dev, freecodecamp.org, roadmap.sh, docs.python.org, kaggle.com, p5js.org, gdquest.com, or khanacademy.org'
+    : 'real FREE https:// landing/guide URL matching this field from khanacademy.org, swayam.gov.in, coursera.org, edx.org, zerodha.com, investopedia.com, corporatefinanceinstitute.com, startupschool.org, hubspot.com, canva.com, adobe.com, clo3d.com, owl.purdue.edu, reedsy.com, poynter.org, learningmusic.ableton.com, studiobinder.com, prsindia.org, openwho.org, nih.gov, or ed.ted.com';
+
+  const safeTitle = wrapStudentInput(params.pathTitle, 90);
+  const safeDomain = wrapStudentInput(params.pathDomain, 50);
+  const safeFit = wrapStudentInput(params.pathFit, 180);
+  const safeSkills = wrapStudentInput(params.skillsList, 160);
   const safeWeekOne = params.weekOneContext
-    ? wrapStudentInput(params.weekOneContext, 160)
+    ? wrapStudentInput(params.weekOneContext, 120)
     : '';
 
   return {
@@ -189,7 +216,7 @@ export function buildWeekPrompt(params: {
     systemInstruction:
       `You are Second Compass designing Week ${params.weekNumber} of a 4-week roadmap. ` +
       `${PERSONALIZATION_RULE} ${CONCISE_BUDGET_RULE} ` +
-      'STRICT COMPACT BUDGET: theme max 6 words, exactly 3 skills (each summary max 12 words + real FREE https:// resource on a trusted free-learning site like developer.mozilla.org, web.dev, react.dev, freecodecamp.org, roadmap.sh, docs.python.org, kaggle.com, p5js.org, or gdquest.com—use the official landing/guide URL rather than guessing unverified deep links), 1 project (max 2 sentences + 1 short GitHub tip), 4 checklist tasks (30-90m each). No long explanations.',
+      `COMPACT JSON BUDGET: theme max 5 words; 3 skills (summary max 10 words + ${domainResourceRule}); ${domainProjectRule} 4 short tasks (30-90m).`,
   };
 }
 
@@ -226,6 +253,21 @@ export const CAREER_PATHS_SCHEMA = {
         description:
           'Max 2 sentences of honest reality about what is genuinely hard about this path.',
       },
+      howToTestThis: {
+        type: Type.STRING,
+        description:
+          'One concrete 15-minute experiment or quick check the student can do today to find out if this fits.',
+      },
+      isLowConfidence: {
+        type: Type.BOOLEAN,
+        description:
+          'True when the student answers are vague or unsure so these paths are exploratory; false otherwise.',
+      },
+      confidenceNote: {
+        type: Type.STRING,
+        description:
+          'When isLowConfidence is true, 1 honest sentence noting low certainty based on sparse/unsure answers.',
+      },
     },
     required: [
       'id',
@@ -234,6 +276,7 @@ export const CAREER_PATHS_SCHEMA = {
       'whyItFitsYou',
       'skillsNeeded',
       'honestChallenge',
+      'howToTestThis',
     ],
   },
 };
@@ -244,7 +287,7 @@ export const SINGLE_WEEK_SCHEMA = {
     weekNumber: { type: Type.INTEGER },
     theme: {
       type: Type.STRING,
-      description: 'Max 6 words. Crisp week theme.',
+      description: 'Max 5 words. Crisp week theme.',
     },
     skills: {
       type: Type.ARRAY,
@@ -253,11 +296,11 @@ export const SINGLE_WEEK_SCHEMA = {
         properties: {
           name: {
             type: Type.STRING,
-            description: 'Short skill title (max 5 words).',
+            description: 'Short skill title (max 4 words).',
           },
           summary: {
             type: Type.STRING,
-            description: 'Max 12 words. Concise 1-line summary.',
+            description: 'Max 10 words. Concise 1-line summary.',
           },
           resourceName: { type: Type.STRING },
           resourceUrl: { type: Type.STRING },
@@ -272,14 +315,20 @@ export const SINGLE_WEEK_SCHEMA = {
         title: { type: Type.STRING },
         description: {
           type: Type.STRING,
-          description: 'Max 2 short sentences. No long explanations.',
+          description: '1-2 short sentences. No long explanations.',
         },
         githubTip: {
           type: Type.STRING,
-          description: '1 short sentence with repo name idea and README tip.',
+          description:
+            'ONLY for technical coding paths: 1 short sentence with repo name idea and README tip. Must be empty "" for non-technical paths.',
+        },
+        showcaseTip: {
+          type: Type.STRING,
+          description:
+            'For non-technical paths: 1 short sentence on how to showcase this (portfolio, case study, mood board, pitch deck, or campus event).',
         },
       },
-      required: ['title', 'description', 'githubTip'],
+      required: ['title', 'description'],
     },
     tasks: {
       type: Type.ARRAY,
@@ -289,7 +338,7 @@ export const SINGLE_WEEK_SCHEMA = {
           id: { type: Type.STRING },
           label: {
             type: Type.STRING,
-            description: 'Max 10 words actionable task.',
+            description: 'Max 8 words actionable task.',
           },
           estimatedTime: { type: Type.STRING },
         },

@@ -22,8 +22,14 @@ const TOKEN_MATCHERS: Array<{
       'design',
       'ui',
       'figma',
+      'canva',
       'posters',
       'thumbnails',
+      'sketching',
+      'visual',
+      'fashion',
+      'restyling',
+      'thrifting',
     ],
     skillKeywords: [
       'html',
@@ -31,22 +37,46 @@ const TOKEN_MATCHERS: Array<{
       'layout',
       'design',
       'figma',
+      'canva',
       'ui',
       'wirefram',
       'responsive',
       'visual',
+      'mood',
+      'brand',
+      'styling',
+      'typography',
     ],
   },
   {
-    answerKeywords: ['python'],
-    skillKeywords: ['python', 'data', 'csv', 'ai', 'script', 'micropython'],
+    answerKeywords: ['python', 'coding', 'web basics'],
+    skillKeywords: [
+      'python',
+      'data',
+      'csv',
+      'ai',
+      'script',
+      'micropython',
+      'code',
+      'coding',
+    ],
   },
   {
     answerKeywords: ['c / c++', 'c/c++', 'c or c++', 'java'],
     skillKeywords: ['c ', 'c/', 'c++', 'java', 'logic', 'serial', 'linux'],
   },
   {
-    answerKeywords: ['video', 'music', 'story', 'writing', 'explaining'],
+    answerKeywords: [
+      'video',
+      'music',
+      'story',
+      'writing',
+      'editing',
+      'photography',
+      'stage',
+      'film',
+      'explaining',
+    ],
     skillKeywords: [
       'story',
       'writing',
@@ -56,11 +86,61 @@ const TOKEN_MATCHERS: Array<{
       'doc',
       'guide',
       'communicat',
+      'edit',
+      'script',
+      'media',
+      'journal',
     ],
   },
   {
-    answerKeywords: ['math', 'puzzles', 'spreadsheets'],
-    skillKeywords: ['sql', 'data', 'spreadsheet', 'pivot', 'chart', 'metric'],
+    answerKeywords: [
+      'sql',
+      'spreadsheets',
+      'budgets',
+      'market research',
+      'numbers, data',
+      'money, business',
+      'finance',
+      'excel',
+    ],
+    skillKeywords: [
+      'sql',
+      'data',
+      'spreadsheet',
+      'excel',
+      'pivot',
+      'chart',
+      'metric',
+      'finance',
+      'budget',
+      'pricing',
+      'market',
+      'unit economics',
+    ],
+  },
+  {
+    answerKeywords: [
+      'speaking',
+      'debating',
+      'tutoring',
+      'organizing',
+      'helping',
+      'teaching',
+      'law',
+      'public issues',
+    ],
+    skillKeywords: [
+      'present',
+      'pitch',
+      'research',
+      'policy',
+      'legal',
+      'brief',
+      'interview',
+      'facilitat',
+      'teach',
+      'community',
+    ],
   },
   {
     answerKeywords: ['games'],
@@ -80,13 +160,16 @@ export function doesStudentLikelyHaveSkill(
     answers.creativeInterests.note,
     ...answers.freeTime.selected,
   ]
+    .filter(
+      (val) =>
+        !/^(starting completely from scratch|still figuring out|not sure yet)$/i.test(
+          val.trim()
+        )
+    )
     .join(' ')
     .toLowerCase();
 
-  if (
-    !studentSignals ||
-    studentSignals.includes('starting completely from scratch')
-  ) {
+  if (!studentSignals.trim()) {
     return false;
   }
 

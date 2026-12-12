@@ -25,6 +25,7 @@ import {
   validateAdaptWeekBody,
   validateAgentChatBody,
 } from '../validation.ts';
+import { isTechnicalCareerPath } from '../../src/utils/pathDomain.ts';
 import { safeParseJson, sanitizeText } from '../../src/utils/sanitize.ts';
 
 export interface AgentRouterDeps {
@@ -87,8 +88,11 @@ async function handleAdaptWeek(
       throw new Error('Malformed adaptation JSON.');
     }
 
+    const isTechnical = isTechnicalCareerPath({
+      title: String(validated.pathTitle ?? ''),
+    });
     const normalizedWeek = {
-      ...normalizeWeekObj(parsed.updatedWeek, targetWeekNum),
+      ...normalizeWeekObj(parsed.updatedWeek, targetWeekNum, isTechnical),
       adaptationNote: sanitizeText(parsed.adaptationReason, 450),
     };
 

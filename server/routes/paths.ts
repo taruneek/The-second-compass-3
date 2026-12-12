@@ -4,7 +4,12 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import {
+  canonicalizePayload,
+  coalesceInFlight,
+  readCachedResponse,
+  type AsyncCache,
+} from '../cache.ts';
 import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import type { GeminiAttemptLog, GeminiClientFactory } from '../gemini.ts';
 import { getClientIp } from '../middleware/security.ts';
@@ -18,6 +23,7 @@ import {
   RequestValidationError,
   validateSuggestPathsBody,
 } from '../validation.ts';
+import type { CareerPathSuggestion } from '../../src/types/career.ts';
 
 export interface PathsRouterDeps {
   getClient: GeminiClientFactory;
@@ -35,8 +41,12 @@ async function handleSuggestPathsStream(
 ): Promise<void> {
   const includeDebug = deps.includeDebug !== false;
   let answers;
+  let excludePaths: string[];
+  let forceRefresh: boolean;
   try {
-    ({ answers } = validateSuggestPathsBody(req.body));
+    ({ answers, excludePaths, forceRefresh } = validateSuggestPathsBody(
+      req.body
+    ));
   } catch (err) {
     const message =
       err instanceof RequestValidationError
@@ -47,42 +57,63 @@ async function handleSuggestPathsStream(
   }
 
   const sse = createSseChannel(res);
-  const cacheKey = `paths:${canonicalizePayload(answers)}`;
-  const cachedPaths = await deps.cache.get(cacheKey);
-  if (Array.isArray(cachedPaths) && cachedPaths.length > 0) {
-    cachedPaths.forEach((pathItem, index) => {
-      sse.sendEvent('path', { index, path: pathItem });
-    });
-    sse.sendEvent(
-      'done',
-      includeDebug
-        ? { count: cachedPaths.length, cached: true, debugLogs: [] }
-        : { count: cachedPaths.length, cached: true }
+  const cacheKey = `paths:${canonicalizePayload({ answers, excludePaths })}`;
+  if (!forceRefresh) {
+    const cachedPaths = await readCachedResponse<CareerPathSuggestion[]>(
+      deps.cache,
+      'paths',
+      cacheKey
     );
-    sse.end();
-    return;
+    if (Array.isArray(cachedPaths) && cachedPaths.length > 0) {
+      cachedPaths.forEach((pathItem, index) => {
+        sse.sendEvent('path', { index, path: pathItem });
+      });
+      sse.sendEvent(
+        'done',
+        includeDebug
+          ? { count: cachedPaths.length, cached: true, debugLogs: [] }
+          : { count: cachedPaths.length, cached: true }
+      );
+      sse.end();
+      return;
+    }
   }
 
   const debugLogs: GeminiAttemptLog[] = [];
+  const inflightKey = forceRefresh ? `${cacheKey}:refresh` : cacheKey;
+  let streamedDirectly = false;
   try {
-    const collectedPaths = await generateSuggestedPathsStream({
-      ai: deps.getClient(),
-      answers,
-      clientIp: getClientIp(req),
-      dailyLimiter: deps.dailyLimiter,
-      retryDelaysMs: deps.retryDelaysMs,
-      sse,
-      debugLogs,
-      includeDebug,
+    const result = await coalesceInFlight(inflightKey, async () => {
+      streamedDirectly = true;
+      const collectedPaths = await generateSuggestedPathsStream({
+        ai: deps.getClient(),
+        answers,
+        excludePaths,
+        clientIp: getClientIp(req),
+        dailyLimiter: deps.dailyLimiter,
+        retryDelaysMs: deps.retryDelaysMs,
+        sse,
+        debugLogs,
+        includeDebug,
+      });
+      if (collectedPaths.length > 0) {
+        await deps.cache.set(cacheKey, collectedPaths);
+      }
+      return { paths: collectedPaths, debugLogs };
     });
-    if (collectedPaths.length > 0) {
-      await deps.cache.set(cacheKey, collectedPaths);
+
+    if (!streamedDirectly) {
+      result.paths.forEach((pathItem, index) => {
+        sse.sendEvent('path', { index, path: pathItem });
+      });
     }
+
+    const doneLogs = streamedDirectly ? debugLogs : result.debugLogs;
     sse.sendEvent(
       'done',
       includeDebug
-        ? { count: collectedPaths.length, debugLogs }
-        : { count: collectedPaths.length }
+        ? { count: result.paths.length, debugLogs: doneLogs }
+        : { count: result.paths.length }
     );
     sse.end();
   } catch (err) {
@@ -98,32 +129,46 @@ async function handleSuggestPaths(
   const includeDebug = deps.includeDebug !== false;
   const debugLogs: GeminiAttemptLog[] = [];
   try {
-    const { answers } = validateSuggestPathsBody(req.body);
+    const { answers, excludePaths, forceRefresh } = validateSuggestPathsBody(
+      req.body
+    );
 
-    const cacheKey = `paths:${canonicalizePayload(answers)}`;
-    const cached = await deps.cache.get(cacheKey);
-    if (Array.isArray(cached) && cached.length > 0) {
-      res.json(
-        includeDebug
-          ? { paths: cached, cached: true, debugLogs }
-          : { paths: cached, cached: true }
+    const cacheKey = `paths:${canonicalizePayload({ answers, excludePaths })}`;
+    if (!forceRefresh) {
+      const cached = await readCachedResponse<CareerPathSuggestion[]>(
+        deps.cache,
+        'paths',
+        cacheKey
       );
-      return;
+      if (Array.isArray(cached) && cached.length > 0) {
+        res.json(
+          includeDebug
+            ? { paths: cached, cached: true, debugLogs }
+            : { paths: cached, cached: true }
+        );
+        return;
+      }
     }
 
-    const paths = await generateSuggestedPathsBatch({
-      ai: deps.getClient(),
-      answers,
-      clientIp: getClientIp(req),
-      dailyLimiter: deps.dailyLimiter,
-      retryDelaysMs: deps.retryDelaysMs,
-      debugLogs,
+    const inflightKey = forceRefresh ? `${cacheKey}:refresh` : cacheKey;
+    const result = await coalesceInFlight(inflightKey, async () => {
+      const paths = await generateSuggestedPathsBatch({
+        ai: deps.getClient(),
+        answers,
+        excludePaths,
+        clientIp: getClientIp(req),
+        dailyLimiter: deps.dailyLimiter,
+        retryDelaysMs: deps.retryDelaysMs,
+        debugLogs,
+      });
+      await deps.cache.set(cacheKey, paths);
+      return { paths, debugLogs };
     });
-    await deps.cache.set(cacheKey, paths);
+
     res.json(
       includeDebug
-        ? { paths, cached: false, debugLogs }
-        : { paths, cached: false }
+        ? { paths: result.paths, cached: false, debugLogs: result.debugLogs }
+        : { paths: result.paths, cached: false }
     );
   } catch (err) {
     if (err instanceof RequestValidationError) {

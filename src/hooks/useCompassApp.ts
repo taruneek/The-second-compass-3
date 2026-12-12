@@ -114,7 +114,7 @@ export function useCompassApp() {
   }, [flushPendingSave]);
 
   const chosenPath = useMemo<CareerPathSuggestion | null>(() => {
-    const id = state.chosenPathId ?? state.suggestedPaths[0]?.id ?? null;
+    const id = state.chosenPathId;
     if (!id) {
       return null;
     }
@@ -523,6 +523,8 @@ export function useCompassApp() {
     runGenerateRoadmap: roadmapActions.runGenerateRoadmap,
     runGenerateRoadmapBatch: roadmapActions.runGenerateRoadmapBatch,
     handleRetrySingleWeek: roadmapActions.handleRetrySingleWeek,
+    handleSelectWeek: roadmapActions.handleSelectWeek,
+    ensureWeekLoaded: roadmapActions.ensureWeekLoaded,
     handleTryDemo,
     handleUpdateAnswer,
     handleToggleTask,

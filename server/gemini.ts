@@ -38,9 +38,9 @@ export {
 export const PRIMARY_MODEL = 'gemini-4-hydrogen';
 export const EQUAL_OR_HIGHER_FALLBACK_MODELS: string[] = [];
 
-export const RETRY_DELAYS_MS = [2000, 4000, 8000, 12000];
-export const GEMINI_ATTEMPT_TIMEOUT_MS = 45_000;
-export const GEMINI_TOTAL_DEADLINE_MS = 48_000;
+export const RETRY_DELAYS_MS = [1500, 3000, 6000, 10000];
+export const GEMINI_ATTEMPT_TIMEOUT_MS = 40_000;
+export const GEMINI_TOTAL_DEADLINE_MS = 90_000;
 
 export const FAST_THINKING_CONFIG = {
   thinkingLevel: ThinkingLevel.LOW,
@@ -73,6 +73,7 @@ export interface RetryExecutionOptions {
   timeoutMs?: number;
   totalDeadlineMs?: number;
   bypassSemaphore?: boolean;
+  fallbackModels?: string[];
   dailyLimiter?: DailyGeminiCallLimiter;
   onAttemptLog?: (log: GeminiAttemptLog) => void;
 }
@@ -132,8 +133,9 @@ async function runWithTimeout<T>(
 
 /**
  * Executes a Gemini call through a per-IP concurrency limiter (max 4/IP, max 20 total)
- * with a 45s per-attempt timeout and 48s total request deadline budget, retries
- * transient 429/503/408 errors up to 4 times, and emits per-attempt diagnostic logs.
+ * with a 40s per-attempt timeout and 90s total request deadline budget, retries
+ * transient 429/503/408 errors up to 4 times with backoff + jitter, and logs
+ * the exact model used on every attempt.
  */
 export async function generateWithResilientRetries<T>(
   runForModel: (modelName: string) => Promise<T>,
@@ -147,7 +149,10 @@ export async function generateWithResilientRetries<T>(
   const timeoutMs = options.timeoutMs ?? GEMINI_ATTEMPT_TIMEOUT_MS;
   const totalDeadlineMs = options.totalDeadlineMs ?? GEMINI_TOTAL_DEADLINE_MS;
   const requestStartedAt = Date.now();
-  const candidateModels = [PRIMARY_MODEL, ...EQUAL_OR_HIGHER_FALLBACK_MODELS];
+  const candidateModels = [
+    PRIMARY_MODEL,
+    ...(options.fallbackModels ?? EQUAL_OR_HIGHER_FALLBACK_MODELS),
+  ];
   let lastError: unknown;
 
   for (const modelName of candidateModels) {
@@ -237,8 +242,9 @@ export async function generateWithResilientRetries<T>(
           break;
         }
 
-        const jitter = Math.floor(Math.random() * 500);
-        const delayMs = delaysMs[attempt] + jitter;
+        const baseDelay = delaysMs[attempt];
+        const jitter = baseDelay >= 500 ? Math.floor(Math.random() * 750) : 0;
+        const delayMs = baseDelay + jitter;
         if (totalDeadlineMs > 0) {
           const remainingAfterAttempt =
             totalDeadlineMs - (Date.now() - requestStartedAt);

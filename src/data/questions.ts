@@ -1,116 +1,145 @@
 import type {
   DiscoverAnswers,
+  DiscoverOptionChoice,
   DiscoverQuestion,
   QuestionKey,
 } from '../types/career';
+
+export const INTEREST_OPTION_CHIPS: DiscoverOptionChoice[] = [
+  { emoji: '🔧', label: 'Building & fixing things' },
+  { emoji: '💻', label: 'Coding & making apps' },
+  { emoji: '📊', label: 'Numbers, data & patterns' },
+  { emoji: '💸', label: 'Money, business & startups' },
+  { emoji: '🎨', label: 'Drawing, design & visuals' },
+  { emoji: '👗', label: 'Fashion, style & beauty' },
+  { emoji: '✍️', label: 'Writing, stories & languages' },
+  { emoji: '🎬', label: 'Film, music & performing' },
+  { emoji: '🎮', label: 'Games & interactive worlds' },
+  { emoji: '🤝', label: 'Helping & teaching people' },
+  { emoji: '🔬', label: 'Science & how things work' },
+  { emoji: '🌿', label: 'Nature, food, travel & animals' },
+  { emoji: '⚖️', label: 'Leading, debating, law & public issues' },
+  { emoji: '⚽', label: 'Sports, fitness & the outdoors' },
+  { emoji: '✨', label: "Something else (I'll type it)" },
+  { emoji: '🤔', label: 'Not sure yet', exclusive: true },
+];
 
 export const DISCOVER_QUESTIONS: DiscoverQuestion[] = [
   {
     key: 'branch',
     stepNumber: 1,
-    prompt: 'Which engineering branch are you in?',
+    prompt: 'Which stream or branch are you in right now?',
     helperText:
-      'Pick your current branch, even if you are still figuring out if it fits.',
+      'Engineering is our starting point, and every college stream or first-year track fits here.',
     multiSelect: false,
     options: [
-      'Computer Science (CSE)',
-      'Electronics & Comm. (ECE)',
-      'AI & Data Science',
-      'Information Technology (IT)',
-      'Mechanical Engineering',
-      'Electrical Engineering',
-      'Civil Engineering',
-      'Still undecided / First-year common',
+      'CSE, IT & Software Engineering',
+      'ECE, Electrical & Hardware Engineering',
+      'Mechanical, Civil & Core Engineering',
+      'AI, Data Science & Robotics',
+      'Commerce, Finance & Business (B.Com, BBA, CA)',
+      'Science & Biotech (B.Sc, Math, Life Sciences)',
+      'Arts, Humanities & Social Sciences',
+      'Design, Fashion, Media & Architecture',
+      'Health, Medicine & Allied Sciences',
+      'Law & Legal Studies',
+      'Other (type it)',
+      'Still figuring out',
     ],
-    notePlaceholder: 'Optional: exact specialization or college track...',
-  },
-  {
-    key: 'semester',
-    stepNumber: 2,
-    prompt: 'What semester are you in right now?',
-    helperText:
-      'This helps pace your recommendations without overwhelming your classes.',
-    multiSelect: false,
-    options: [
-      'Semester 1 — just settled in',
-      'Semester 2 — finishing year one',
-      'Bridge / Pre-semester break',
-      'Switching focus mid-first-year',
-    ],
-    notePlaceholder: 'Optional: exams coming up, lab load, etc...',
-  },
-  {
-    key: 'freeTime',
-    stepNumber: 3,
-    prompt: 'What do you genuinely enjoy doing in your free time?',
-    helperText:
-      'Select everything that feels natural when nobody is grading you.',
-    multiSelect: true,
-    options: [
-      'Gaming or modding',
-      'Tinkering with gadgets or apps',
-      'Sketching, photography, or crafts',
-      'Exploring music or podcasts',
-      'Solving puzzles or brainteasers',
-      'Organizing events or helping friends',
-      'Binging deep-dive YouTube essays',
-    ],
-    notePlaceholder: 'Anything specific you lose track of time doing?',
+    notePlaceholder:
+      'Optional: type your exact stream, specialization, or college track...',
   },
   {
     key: 'creativeInterests',
-    stepNumber: 4,
-    prompt: 'Which creative outlets catch your attention?',
+    stepNumber: 2,
+    prompt: 'What do you enjoy doing or thinking about? Pick up to 3.',
     helperText:
-      'Engineering and creativity overlap more than most syllabi show.',
+      'Choose up to 3 pills that feel genuinely you—or type your own right below.',
     multiSelect: true,
+    maxSelections: 3,
+    layout: 'chips',
+    options: INTEREST_OPTION_CHIPS.map((c) => c.label),
+    optionChips: INTEREST_OPTION_CHIPS,
+    noteLabel:
+      "Something more specific? Type it here, e.g. 'I love thrifting and restyling old clothes'.",
+    notePlaceholder:
+      "e.g. 'I love thrifting and restyling old clothes' — English, Hinglish, or Indian languages mixed with English all work.",
+    noteHint:
+      'Optional · Your typed note carries the strongest weight when matching paths.',
+  },
+  {
+    key: 'semester',
+    stepNumber: 3,
+    prompt: 'Where are you in your college journey right now?',
+    helperText:
+      'This helps pace your recommendations without overwhelming your classes or exams.',
+    multiSelect: false,
     options: [
-      'Drawing & illustration',
-      'UI / visual & poster design',
-      'Music production & sound',
-      'Video editing & motion',
-      'Game design & storytelling',
-      'Creative writing & worldbuilding',
-      'Not sure yet — open to exploring',
+      'Semester 1 — just getting started',
+      'Semester 2 — finishing year one',
+      'Second year or mid-degree',
+      'Pre-college / Bridge break',
+      'Switching streams or rethinking direction',
+      'Still figuring out',
     ],
-    notePlaceholder: 'Any favorite artists, tools, or creative hobbies?',
+    notePlaceholder:
+      'Optional: upcoming exams, studio deadlines, or classes...',
   },
   {
     key: 'techSkills',
-    stepNumber: 5,
-    prompt: 'What tech skills have you touched so far?',
+    stepNumber: 4,
+    prompt: 'What strengths or tools have you already tried?',
     helperText:
-      'Zero experience is completely fine—just check whatever feels familiar.',
+      'Starting from scratch is completely fine—check anything that feels familiar.',
     multiSelect: true,
     options: [
       'Starting completely from scratch',
-      'C or C++ (first-year lab)',
-      'Python basics',
-      'HTML & CSS',
-      'JavaScript',
-      'SQL / spreadsheets',
-      'Figma / Canva',
-      'Arduino / basic circuits',
+      'Writing, editing & storytelling',
+      'Visual design, sketching, Canva or Figma',
+      'Video, photography, music or stage craft',
+      'Spreadsheets, budgets, or market research',
+      'Speaking, debating, tutoring, or organizing events',
+      'Coding, web basics, Python, or hands-on making',
+      'Still figuring out',
     ],
     notePlaceholder:
-      'Mention any tools, clubs, or tiny things you have tried...',
+      'Optional: any tools, clubs, competitions, or things friends ask your help with...',
+  },
+  {
+    key: 'freeTime',
+    stepNumber: 5,
+    prompt: 'What do you naturally enjoy in your free time?',
+    helperText: 'Pick what pulls you in when nobody is grading you.',
+    multiSelect: true,
+    options: [
+      'Making, styling, cooking, or fixing things by hand',
+      'Reading articles, books, or deep-dive YouTube essays',
+      'Creating photos, reels, music, sketches, or playlists',
+      'Talking through ideas, mentoring friends, or volunteering',
+      'Following startups, markets, sports stats, or public affairs',
+      'Playing games, solving puzzles, or trying new apps',
+      'Still figuring out',
+    ],
+    notePlaceholder: 'Optional: anything you lose track of time doing...',
   },
   {
     key: 'studyDislikes',
     stepNumber: 6,
     prompt: 'What drains your energy about studying?',
     helperText:
-      'Knowing what you dislike keeps us from suggesting the wrong path.',
+      'Knowing what drains you keeps us from suggesting the wrong path.',
     multiSelect: true,
     options: [
-      'Rote memorization for exams',
-      'Long theory lectures with zero building',
-      'Heavy abstract math proofs',
-      'Messy group projects with uneven effort',
-      'Unclear instructions with no examples',
-      'Staring at blank syntax errors alone',
+      'Rote memorization just to pass exams',
+      'Long theory lectures with zero real-world examples',
+      'Heavy abstract math or dry equations',
+      'Messy group assignments with uneven effort',
+      'Unclear instructions with no concrete examples',
+      'Working alone at a screen all day without people',
+      'Still figuring out',
     ],
-    notePlaceholder: 'What makes a subject feel unbearable to you?',
+    notePlaceholder:
+      'Optional: what makes a subject or assignment feel unbearable to you?',
   },
   {
     key: 'weeklyHours',
@@ -123,6 +152,7 @@ export const DISCOVER_QUESTIONS: DiscoverQuestion[] = [
       '4–6 hours / week (a few evenings)',
       '7–10 hours / week (solid weekend + weekdays)',
       '10+ hours / week (deep dive mode)',
+      'Still figuring out',
     ],
     notePlaceholder:
       'Optional: e.g. "mostly Saturday mornings" or "commute time"...',
@@ -130,32 +160,33 @@ export const DISCOVER_QUESTIONS: DiscoverQuestion[] = [
   {
     key: 'imaginedWork',
     stepNumber: 8,
-    prompt: 'What kind of work do you loosely imagine yourself doing?',
+    prompt: 'How do you want your future work to feel?',
     helperText:
-      'No lifelong commitment—just pick what sounds intriguing right now.',
+      'No lifelong commitment—just pick what sounds energizing right now.',
     multiSelect: true,
     options: [
-      'Designing & building apps people love',
-      'Making interactive games or 3D worlds',
-      'Creative coding, shaders, or generative art',
-      'Building practical AI tools & assistants',
-      'Mixing hardware sensors with visual software',
-      'Researching data stories & patterns',
-      'Honestly still foggy — surprise me',
+      'Building practical products, devices, or tools hands-on',
+      'Designing visuals, fashion, media, spaces, or stories',
+      'Helping people through teaching, health, law, or impact',
+      'Growing businesses, finance, brands, or new ventures',
+      'Exploring research, data patterns, science, or policy',
+      'Mixing my stream with an unexpected creative or tech twist',
+      'Still figuring out — surprise me',
     ],
-    notePlaceholder: 'Describe a dream project or role in your own words...',
+    notePlaceholder:
+      'Optional: describe a dream project, role, or workday in your own words...',
   },
 ];
 
 export const DOUBT_FEELING_CARDS: string[] = [
-  "I feel like I'm in the wrong branch",
+  "I feel like I'm in the wrong stream",
   'Everyone else seems ahead of me',
   "I don't even know what I like",
   "I'm scared I'm too late to start",
-  'I like art but everyone says engineering is safer',
+  'I love a creative field but everyone pushes a "safer" track',
   "I don't know where to begin",
   'Will my college hurt my chances?',
-  'Someone else chose this path for me',
+  'Someone else chose this degree for me',
 ];
 
 export function createEmptyAnswers(): DiscoverAnswers {
@@ -171,44 +202,88 @@ export function createEmptyAnswers(): DiscoverAnswers {
   };
 }
 
+function normalizeHashText(value: unknown): string {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  return value.trim().replace(/\s+/g, ' ');
+}
+
+function fnv1a32(input: string, seed: number): string {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function canonicalizeAnswersForHash(answers: DiscoverAnswers): string {
+  return QUESTION_KEYS.map((key) => {
+    const entry = answers?.[key];
+    const selected = Array.isArray(entry?.selected)
+      ? Array.from(
+          new Set(
+            entry.selected
+              .map((item) => normalizeHashText(item))
+              .filter(Boolean)
+          )
+        ).sort()
+      : [];
+    const note = normalizeHashText(entry?.note);
+    return `${key}:${JSON.stringify(selected)}:${JSON.stringify(note)}`;
+  }).join('|');
+}
+
 export function computeAnswersHash(answers: DiscoverAnswers): string {
-  return JSON.stringify(answers);
+  const canonical = canonicalizeAnswersForHash(answers);
+  const h1 = fnv1a32(canonical, 0x811c9dc5);
+  const h2 = fnv1a32(`s2:${canonical}`, 0x9e3779b1);
+  const h3 = fnv1a32(
+    `s3:${canonical.split('').reverse().join('')}`,
+    0x85ebca6b
+  );
+  const h4 = fnv1a32(`len:${canonical.length}:${canonical}`, 0xc2b2ae35);
+  return `v2-${h1}${h2}${h3}${h4}`;
 }
 
 export const DEMO_STUDENT_ANSWERS: DiscoverAnswers = {
   branch: {
-    selected: ['Electronics & Comm. (ECE)'],
+    selected: ['ECE, Electrical & Hardware Engineering'],
     note: 'Picked ECE in counselling, though I spend more time on my laptop than breadboards.',
+  },
+  creativeInterests: {
+    selected: [
+      'Coding & making apps',
+      'Drawing, design & visuals',
+      'Games & interactive worlds',
+    ],
+    note: 'I sketch character concepts in my notebook during boring lectures.',
   },
   semester: {
     selected: ['Semester 2 — finishing year one'],
     note: 'Have C lab and basic engineering math right now.',
   },
+  techSkills: {
+    selected: [
+      'Visual design, sketching, Canva or Figma',
+      'Coding, web basics, Python, or hands-on making',
+    ],
+    note: 'Did basic Python loops in Class 12 and made college club posters in Figma.',
+  },
   freeTime: {
     selected: [
-      'Gaming or modding',
-      'Sketching, photography, or crafts',
-      'Binging deep-dive YouTube essays',
+      'Playing games, solving puzzles, or trying new apps',
+      'Creating photos, reels, music, sketches, or playlists',
+      'Reading articles, books, or deep-dive YouTube essays',
     ],
     note: 'Love watching indie game devlogs and interface breakdowns.',
   },
-  creativeInterests: {
-    selected: [
-      'Drawing & illustration',
-      'UI / visual & poster design',
-      'Game design & storytelling',
-    ],
-    note: 'I sketch character concepts in my notebook during boring lectures.',
-  },
-  techSkills: {
-    selected: ['C or C++ (first-year lab)', 'Python basics', 'Figma / Canva'],
-    note: 'Did basic Python loops in Class 12 and made college club posters in Figma.',
-  },
   studyDislikes: {
     selected: [
-      'Rote memorization for exams',
-      'Long theory lectures with zero building',
-      'Heavy abstract math proofs',
+      'Rote memorization just to pass exams',
+      'Long theory lectures with zero real-world examples',
+      'Heavy abstract math or dry equations',
     ],
     note: 'I lose focus fast unless I can actually see what I am making.',
   },
@@ -218,9 +293,9 @@ export const DEMO_STUDENT_ANSWERS: DiscoverAnswers = {
   },
   imaginedWork: {
     selected: [
-      'Designing & building apps people love',
-      'Making interactive games or 3D worlds',
-      'Creative coding, shaders, or generative art',
+      'Building practical products, devices, or tools hands-on',
+      'Designing visuals, fashion, media, spaces, or stories',
+      'Mixing my stream with an unexpected creative or tech twist',
     ],
     note: 'Something visual and interactive where coding feels like crafting, not memorizing syntax.',
   },
@@ -228,10 +303,10 @@ export const DEMO_STUDENT_ANSWERS: DiscoverAnswers = {
 
 export const QUESTION_KEYS: QuestionKey[] = [
   'branch',
-  'semester',
-  'freeTime',
   'creativeInterests',
+  'semester',
   'techSkills',
+  'freeTime',
   'studyDislikes',
   'weeklyHours',
   'imaginedWork',
@@ -239,14 +314,14 @@ export const QUESTION_KEYS: QuestionKey[] = [
 
 export function formatAnswersForPrompt(answers: DiscoverAnswers): string {
   const labels: Record<QuestionKey, string> = {
-    branch: 'Engineering Branch',
-    semester: 'Current Semester',
+    branch: 'Stream / Branch',
+    creativeInterests: 'Interests (up to 3 + note)',
+    semester: 'College Stage',
+    techSkills: 'Strengths & Tried Skills',
     freeTime: 'Free-Time Enjoyments',
-    creativeInterests: 'Creative Interests',
-    techSkills: 'Existing Tech Skills',
     studyDislikes: 'Dislikes About Studying',
     weeklyHours: 'Weekly Time Budget',
-    imaginedWork: 'Imagined Future Work',
+    imaginedWork: 'Desired Work Style',
   };
 
   return QUESTION_KEYS.map((key) => {

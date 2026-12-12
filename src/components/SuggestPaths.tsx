@@ -30,6 +30,7 @@ interface SuggestPathsProps {
   onRegenerate: () => void;
   onOpenRoadmap: () => void;
   onOpenAsk: () => void;
+  slowWaitThresholdSec?: number;
 }
 
 const STREAM_MESSAGES = [
@@ -82,20 +83,33 @@ export function SuggestPaths({
   onRegenerate,
   onOpenRoadmap,
   onOpenAsk,
+  slowWaitThresholdSec = 12,
 }: SuggestPathsProps) {
   const [msgIdx, setMsgIdx] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  const effectiveElapsedSec = isLoading ? elapsedSec : 0;
 
   useEffect(() => {
     if (!isLoading) {
-      return;
+      const resetId = window.setTimeout(() => setElapsedSec(0), 0);
+      return () => window.clearTimeout(resetId);
     }
+    const startedAt = Date.now();
     const id = window.setInterval(() => {
       setMsgIdx((prev) => (prev + 1) % STREAM_MESSAGES.length);
     }, 2400);
-    return () => window.clearInterval(id);
+    const secId = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => {
+      window.clearInterval(id);
+      window.clearInterval(secId);
+    };
   }, [isLoading]);
 
   const skeletonCount = isLoading ? Math.max(0, 3 - paths.length) : 0;
+  const lowConfidencePath = paths.find((p) => p.isLowConfidence) ?? null;
 
   return (
     <section className="mx-auto max-w-6xl px-4 pb-24 pt-6 sm:px-6 sm:pb-14 sm:pt-10">
@@ -132,20 +146,20 @@ export function SuggestPaths({
             <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Edit answers</span>
           </button>
-          <button
-            type="button"
-            onClick={onRegenerate}
-            disabled={isLoading}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#DCE2DF] bg-white px-4 py-2 text-xs font-medium text-[#17211F] whitespace-nowrap transition-colors hover:bg-[#EDF2F0] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:text-sm"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            <span>
-              {isSampleResult ? 'Generate live with Gemini' : 'Try 3 new paths'}
-            </span>
-          </button>
+          {isSampleResult && (
+            <button
+              type="button"
+              onClick={onRegenerate}
+              disabled={isLoading}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[#DCE2DF] bg-white px-4 py-2 text-xs font-medium text-[#17211F] whitespace-nowrap transition-colors hover:bg-[#EDF2F0] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:text-sm"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isLoading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>Generate live with Gemini</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -161,24 +175,42 @@ export function SuggestPaths({
             searching
             className="shrink-0 text-[#0F766E]"
           />
-          <span>{STREAM_MESSAGES[msgIdx]}</span>
+          <span>
+            {effectiveElapsedSec >= slowWaitThresholdSec
+              ? 'Still working, Gemini is busy — keeping your spot in line...'
+              : STREAM_MESSAGES[msgIdx]}
+          </span>
           <span className="ml-auto font-mono-code text-xs text-[#4A5954] tabular-nums">
             {paths.length}/3 ready
           </span>
         </div>
       )}
 
-      {/* Friendly retry banner if Gemini failed (fallback sample shown below) */}
+      {/* Friendly retry banner if Gemini failed (never shows fake personalized results) */}
       {error && !isLoading && (
         <div className="mb-6">
           <ErrorRetry
             message={error}
+            isRetrying={isLoading}
             onRetry={onRegenerate}
             onSecondaryAction={{
               label: 'Review my answers',
               onClick: onEditAnswers,
             }}
           />
+        </div>
+      )}
+
+      {/* Honest low-confidence exploratory notice when student answers are still broad/unsure */}
+      {lowConfidencePath && !isLoading && (
+        <div className="mb-6 rounded-2xl border border-[#E7DFD3] bg-[#FAF6F0] px-4 py-3.5 text-sm text-[#4F4336]">
+          <p className="font-semibold text-[#7C4A15]">
+            Exploratory mode · Low confidence based on broad answers
+          </p>
+          <p className="mt-0.5 text-xs leading-relaxed sm:text-sm">
+            {lowConfidencePath.confidenceNote ||
+              'Since your answers left things open, these 3 paths span very different fields. Try one 15-minute check below before committing.'}
+          </p>
         </div>
       )}
 
@@ -266,6 +298,18 @@ export function SuggestPaths({
                     {path.honestChallenge}
                   </p>
                 </div>
+
+                {/* How to test if this fits */}
+                {path.howToTestThis && (
+                  <div className="mt-4 rounded-2xl border border-[#DCE2DF] bg-[#FAFBFB] p-4">
+                    <h3 className="text-xs font-semibold text-[#17211F]">
+                      How to find out if this fits
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-[#4A5954] sm:text-sm">
+                      {path.howToTestThis}
+                    </p>
+                  </div>
+                )}
               </div>
 
               <div className="mt-6 space-y-2.5 pt-2">
@@ -284,7 +328,7 @@ export function SuggestPaths({
                     onClick={() => onSelectPath(path)}
                     className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#0F766E] px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#0D5D57] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
                   >
-                    <span>Pick this &amp; build roadmap</span>
+                    <span>Choose this path</span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </button>
                 )}
@@ -323,8 +367,35 @@ export function SuggestPaths({
         ))}
       </div>
 
+      {/* None of these fit -> show 3 different ones */}
+      {!isSampleResult && paths.length > 0 && (
+        <div className="mt-6 flex flex-col items-start justify-between gap-3 rounded-3xl border border-[#DCE2DF] bg-[#FAFBFB] p-5 sm:flex-row sm:items-center">
+          <div>
+            <p className="text-sm font-semibold text-[#17211F]">
+              Don&apos;t feel drawn to any of these three?
+            </p>
+            <p className="mt-0.5 text-xs text-[#4A5954] sm:text-sm">
+              Generate 3 different paths in unrelated fields based on your
+              answers.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onRegenerate}
+            disabled={isLoading}
+            className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-2 rounded-2xl border border-[#DCE2DF] bg-white px-5 py-2.5 text-sm font-semibold text-[#17211F] transition-colors hover:border-[#0F766E] hover:bg-[#EDF2F0] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+          >
+            <RefreshCw
+              className={`h-4 w-4 text-[#0F766E] ${isLoading ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>None of these fit, show me 3 different ones</span>
+          </button>
+        </div>
+      )}
+
       {/* Still confused? Ask me anything CTA */}
-      <div className="mt-8 flex flex-col items-start justify-between gap-4 rounded-3xl border border-[#DCE2DF] bg-white p-5 sm:flex-row sm:items-center sm:p-6">
+      <div className="mt-6 flex flex-col items-start justify-between gap-4 rounded-3xl border border-[#DCE2DF] bg-white p-5 sm:flex-row sm:items-center sm:p-6">
         <div>
           <h2 className="font-display text-lg font-semibold text-[#17211F]">
             Still torn or unsure how you feel?

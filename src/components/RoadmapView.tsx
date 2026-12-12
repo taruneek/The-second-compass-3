@@ -1,6 +1,7 @@
 import { AlertCircle, ArrowRight, RefreshCw, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { CareerPathSuggestion, RoadmapWeek } from '../types/career';
+import { isTechnicalCareerPath } from '../utils/pathDomain';
 import { CompassMotif } from './CompassMotif';
 import { RoadmapWeekContent } from './RoadmapWeekContent';
 import { WeekRoadmapSkeleton } from './SkeletonCards';
@@ -13,10 +14,13 @@ interface RoadmapViewProps {
   streamedWeekOneTheme: string | null;
   isSampleResult: boolean;
   isLoadingWeekOne: boolean;
+  activeWeekNumber?: number;
+  onSelectWeek?: (weekNumber: number) => void;
   onRetryWeek: (weekNumber: number) => void;
   onRefreshLiveRoadmap: () => void;
   onBackToPaths: () => void;
   onOpenAgent: () => void;
+  slowWaitThresholdSec?: number;
 }
 
 const WEEK_ONE_LOADING_MESSAGES = [
@@ -36,24 +40,44 @@ export function RoadmapView({
   streamedWeekOneTheme,
   isSampleResult,
   isLoadingWeekOne,
+  activeWeekNumber,
+  onSelectWeek,
   onRetryWeek,
   onRefreshLiveRoadmap,
   onBackToPaths,
   onOpenAgent,
+  slowWaitThresholdSec = 12,
 }: RoadmapViewProps) {
-  const [selectedWeek, setSelectedWeek] = useState<number>(1);
+  const [uncontrolledWeek, setUncontrolledWeek] = useState<number>(1);
   const [msgIdx, setMsgIdx] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const isAnyPersonalising = isLoadingWeekOne || loadingWeeks.length > 0;
+  const selectedWeek = activeWeekNumber ?? uncontrolledWeek;
+
+  const selectWeek = (weekNum: number) => {
+    setUncontrolledWeek(weekNum);
+    onSelectWeek?.(weekNum);
+  };
+
+  const effectiveElapsedSec = isAnyPersonalising ? elapsedSec : 0;
 
   useEffect(() => {
     if (!isAnyPersonalising) {
-      return;
+      const resetId = window.setTimeout(() => setElapsedSec(0), 0);
+      return () => window.clearTimeout(resetId);
     }
-    const id = window.setInterval(() => {
+    const startedAt = Date.now();
+    const msgTimer = window.setInterval(() => {
       setMsgIdx((prev) => (prev + 1) % WEEK_ONE_LOADING_MESSAGES.length);
     }, 3000);
-    return () => window.clearInterval(id);
+    const secTimer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => {
+      window.clearInterval(msgTimer);
+      window.clearInterval(secTimer);
+    };
   }, [isAnyPersonalising]);
 
   if (!chosenPath) {
@@ -68,7 +92,7 @@ export function RoadmapView({
   const hasStarterWeeks = roadmap.some((w) => w.isStarter);
 
   const selectAndFocusWeek = (targetIdx: number) => {
-    setSelectedWeek(WEEK_NUMBERS[targetIdx]);
+    selectWeek(WEEK_NUMBERS[targetIdx]);
     tabRefs.current[targetIdx]?.focus();
   };
 
@@ -138,10 +162,14 @@ export function RoadmapView({
           {isSampleResult && (
             <button
               type="button"
+              disabled={isAnyPersonalising}
               onClick={onRefreshLiveRoadmap}
-              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#DCE2DF] bg-white px-4 py-3 text-xs font-medium text-[#17211F] whitespace-nowrap transition-colors hover:bg-[#EDF2F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:text-sm"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl border border-[#DCE2DF] bg-white px-4 py-3 text-xs font-medium text-[#17211F] whitespace-nowrap transition-colors hover:bg-[#EDF2F0] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:text-sm"
             >
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isAnyPersonalising ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
               <span>Generate live</span>
             </button>
           )}
@@ -170,9 +198,11 @@ export function RoadmapView({
             />
             <span>
               {hasStarterWeeks ? 'Starter plan (personalising...) · ' : ''}
-              {streamedWeekOneTheme && isLoadingWeekOne
-                ? `Week 1 theme ready: "${streamedWeekOneTheme}"`
-                : WEEK_ONE_LOADING_MESSAGES[msgIdx]}
+              {effectiveElapsedSec >= slowWaitThresholdSec
+                ? 'Still working, Gemini is busy — keeping your spot in line for a real plan...'
+                : streamedWeekOneTheme && isLoadingWeekOne
+                  ? `Week 1 theme ready: "${streamedWeekOneTheme}"`
+                  : WEEK_ONE_LOADING_MESSAGES[msgIdx]}
             </span>
           </div>
           <span className="font-mono-code text-xs text-[#4A5954] tabular-nums">
@@ -209,7 +239,7 @@ export function RoadmapView({
               aria-selected={isSelected}
               aria-controls="roadmap-panel"
               tabIndex={isSelected ? 0 : -1}
-              onClick={() => setSelectedWeek(weekNum)}
+              onClick={() => selectWeek(weekNum)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
               className={`flex min-h-[46px] flex-col items-center justify-center rounded-xl px-2 py-2 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] ${
                 isSelected
@@ -235,7 +265,9 @@ export function RoadmapView({
                       ? 'Starter plan'
                       : weekData
                         ? `${completedTasks}/${weekData.tasks.length} done`
-                        : 'Pending'}
+                        : weekNum === 1
+                          ? 'Pending'
+                          : 'Tap to load'}
               </span>
             </button>
           );
@@ -257,18 +289,23 @@ export function RoadmapView({
                 Couldn&apos;t personalise Week {selectedWeek} right now
               </p>
               <p className="mt-0.5 text-xs leading-relaxed text-[#5D2A24]">
-                {activeWeekFailedMsg} You can keep using the Starter plan below
-                or retry this week.
+                {activeWeekFailedMsg} Tap Retry this week to try again.
               </p>
             </div>
           </div>
           <button
             type="button"
+            disabled={isSelectedWeekLoading}
             onClick={() => onRetryWeek(selectedWeek)}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0D5D57] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:text-sm"
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0D5D57] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:text-sm"
           >
-            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Retry this week</span>
+            <RotateCw
+              className={`h-3.5 w-3.5 ${isSelectedWeekLoading ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>
+              {isSelectedWeekLoading ? 'Retrying...' : 'Retry this week'}
+            </span>
           </button>
         </div>
       )}
@@ -279,11 +316,14 @@ export function RoadmapView({
         aria-labelledby={`roadmap-tab-${selectedWeek}`}
       >
         {!activeWeek ? (
-          <WeekRoadmapSkeleton weekNumber={selectedWeek} />
+          activeWeekFailedMsg ? null : (
+            <WeekRoadmapSkeleton weekNumber={selectedWeek} />
+          )
         ) : (
           <RoadmapWeekContent
             activeWeek={activeWeek}
             isSelectedWeekLoading={isSelectedWeekLoading}
+            isTechnicalPath={isTechnicalCareerPath(chosenPath)}
             onOpenAgent={onOpenAgent}
           />
         )}

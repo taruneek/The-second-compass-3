@@ -73,7 +73,7 @@ export function MyCompassCard({
   const doneCount = activeWeek
     ? activeWeek.tasks.filter((t) => t.done).length
     : 0;
-  const branchLabel = answers.branch.selected[0] ?? 'First-Year Engineering';
+  const branchLabel = answers.branch.selected[0] ?? 'First-Year Student';
 
   const handleCopySummary = async () => {
     const text = buildCompassSummaryText({

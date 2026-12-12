@@ -61,7 +61,7 @@ export function AgentChatPanel({
           ]
         : [
             'How do I balance this week with college exams?',
-            'What should I write in my GitHub README for this project?',
+            'How should I package this mini-project to show someone?',
             'I got stuck on a task—how should I break it down?',
           ];
 
@@ -123,8 +123,9 @@ export function AgentChatPanel({
                 <button
                   key={promptText}
                   type="button"
+                  disabled={isChatLoading}
                   onClick={() => onSendChat(promptText)}
-                  className="min-h-[44px] rounded-2xl border border-[#DCE2DF] bg-[#FAFBFB] px-4 py-2.5 text-left text-xs font-medium text-[#17211F] transition-colors hover:border-[#0F766E] hover:bg-[#F2F8F7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:text-sm"
+                  className="min-h-[44px] rounded-2xl border border-[#DCE2DF] bg-[#FAFBFB] px-4 py-2.5 text-left text-xs font-medium text-[#17211F] transition-colors hover:border-[#0F766E] hover:bg-[#F2F8F7] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E] sm:text-sm"
                 >
                   {promptText}
                 </button>
@@ -171,10 +172,11 @@ export function AgentChatPanel({
             <p>{chatError}</p>
             <button
               type="button"
+              disabled={isChatLoading}
               onClick={onRetryChat}
-              className="mt-2 font-semibold text-[#0F766E] underline underline-offset-4"
+              className="mt-2 font-semibold text-[#0F766E] underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Try again
+              {isChatLoading ? 'Retrying...' : 'Try again'}
             </button>
           </div>
         )}

@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   Award,
+  Briefcase,
   Check,
   Clock,
   FolderGit2,
@@ -37,6 +38,7 @@ function formatMinutes(minutes: number): string {
 interface AgentWeekChecklistProps {
   roadmap: RoadmapWeek[];
   activeWeek: RoadmapWeek;
+  isTechnicalPath?: boolean;
   loadingWeeks: number[];
   honestMode: boolean;
   isAdapting: boolean;
@@ -51,6 +53,7 @@ interface AgentWeekChecklistProps {
 export function AgentWeekChecklist({
   roadmap,
   activeWeek,
+  isTechnicalPath = true,
   loadingWeeks,
   honestMode,
   isAdapting,
@@ -269,11 +272,24 @@ export function AgentWeekChecklist({
 
         <div className="mt-5 rounded-2xl border border-[#DCE2DF] bg-[#F7F9F8] p-4">
           <div className="flex items-center gap-2 text-xs font-semibold text-[#17211F]">
-            <FolderGit2 className="h-4 w-4 text-[#0F766E]" aria-hidden="true" />
+            {isTechnicalPath && activeWeek.project.githubTip ? (
+              <FolderGit2
+                className="h-4 w-4 text-[#0F766E]"
+                aria-hidden="true"
+              />
+            ) : (
+              <Briefcase
+                className="h-4 w-4 text-[#0F766E]"
+                aria-hidden="true"
+              />
+            )}
             <span>Mini-project: {activeWeek.project.title}</span>
           </div>
           <p className="mt-1 text-xs leading-relaxed text-[#4A5954]">
-            {activeWeek.project.githubTip}
+            {isTechnicalPath && activeWeek.project.githubTip
+              ? activeWeek.project.githubTip
+              : activeWeek.project.showcaseTip ||
+                activeWeek.project.description}
           </p>
         </div>
 
@@ -308,7 +324,13 @@ export function AgentWeekChecklist({
         </div>
       </div>
 
-      {adaptError && <ErrorRetry message={adaptError} onRetry={onRetryAdapt} />}
+      {adaptError && (
+        <ErrorRetry
+          message={adaptError}
+          isRetrying={isAdapting}
+          onRetry={onRetryAdapt}
+        />
+      )}
 
       {(activeWeek.adaptationNote || latestAdaptation) && (
         <div className="animate-fade-slide rounded-3xl border border-[#C6DEDB] bg-[#F2F8F7] p-5 sm:p-6">

@@ -5,16 +5,11 @@ import {
   fetchRoadmapWeek,
   streamRoadmapWeek,
 } from '../services/api';
-import type {
-  CareerPathSuggestion,
-  DiscoverAnswers,
-  StudentState,
-} from '../types/career';
+import type { CareerPathSuggestion, StudentState } from '../types/career';
 import { isAbortError, toFriendlyErrorMessage } from '../utils/errors';
 import {
   applyGeneratedWeekToState,
   buildWeekOneContext,
-  getMissingWeekNumbers,
 } from '../utils/roadmapState';
 
 export const WEEK_RETRY_FALLBACK =
@@ -24,6 +19,8 @@ interface UseRoadmapWeekRetryParams {
   state: StudentState;
   setState: Dispatch<SetStateAction<StudentState>>;
   chosenPath: CareerPathSuggestion | null;
+  weekOneLoading: boolean;
+  loadingWeeks: number[];
   createRoadmapController: () => AbortController;
   releaseRoadmapController: (controller: AbortController) => void;
   createWeekRetryController: (weekNumber: number) => AbortController;
@@ -35,20 +32,14 @@ interface UseRoadmapWeekRetryParams {
   setStreamedWeekOneTheme: Dispatch<SetStateAction<string | null>>;
   setLoadingWeeks: Dispatch<SetStateAction<number[]>>;
   setFailedWeeks: Dispatch<SetStateAction<Record<number, string>>>;
-  fetchRemainingWeeksParallel: (
-    answersToUse: DiscoverAnswers,
-    path: CareerPathSuggestion,
-    hash: string,
-    weekNums: number[],
-    weekOneContext: string,
-    signal?: AbortSignal
-  ) => Promise<void>;
 }
 
 export function useRoadmapWeekRetry({
   state,
   setState,
   chosenPath,
+  weekOneLoading,
+  loadingWeeks,
   createRoadmapController,
   releaseRoadmapController,
   createWeekRetryController,
@@ -57,7 +48,6 @@ export function useRoadmapWeekRetry({
   setStreamedWeekOneTheme,
   setLoadingWeeks,
   setFailedWeeks,
-  fetchRemainingWeeksParallel,
 }: UseRoadmapWeekRetryParams) {
   const runGenerateRoadmapBatch = useCallback(
     async (path: CareerPathSuggestion) => {
@@ -109,6 +99,12 @@ export function useRoadmapWeekRetry({
       if (!chosenPath) {
         return;
       }
+      if (
+        loadingWeeks.includes(weekNumber) ||
+        (weekNumber === 1 && weekOneLoading)
+      ) {
+        return;
+      }
       const controller = createWeekRetryController(weekNumber);
       const { signal } = controller;
       const hash = computeAnswersHash(state.answers);
@@ -145,25 +141,6 @@ export function useRoadmapWeekRetry({
         setState((prev) =>
           applyGeneratedWeekToState(prev, chosenPath.id, hash, week)
         );
-
-        if (weekNumber === 1) {
-          const missing = getMissingWeekNumbers(state.roadmap).filter(
-            (n) => n !== 1
-          );
-          if (missing.length > 0) {
-            const parallelController = createRoadmapController();
-            void fetchRemainingWeeksParallel(
-              state.answers,
-              chosenPath,
-              hash,
-              missing,
-              buildWeekOneContext(week),
-              parallelController.signal
-            ).finally(() => {
-              releaseRoadmapController(parallelController);
-            });
-          }
-        }
       } catch (err) {
         if (!isAbortError(err)) {
           setFailedWeeks((prev) => ({
@@ -182,10 +159,8 @@ export function useRoadmapWeekRetry({
     },
     [
       chosenPath,
-      createRoadmapController,
       createWeekRetryController,
-      fetchRemainingWeeksParallel,
-      releaseRoadmapController,
+      loadingWeeks,
       releaseWeekRetryController,
       setFailedWeeks,
       setLoadingWeeks,
@@ -194,6 +169,7 @@ export function useRoadmapWeekRetry({
       setWeekOneLoading,
       state.answers,
       state.roadmap,
+      weekOneLoading,
     ]
   );
 

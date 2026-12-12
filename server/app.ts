@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import compression from 'compression';
 import express, { type Express, type Request, type Response } from 'express';
-import { serverResponseCache, type AsyncCache } from './cache.ts';
+import {
+  DEFAULT_CACHE_TTL_MS,
+  serverResponseCache,
+  type AsyncCache,
+} from './cache.ts';
 import {
   DailyGeminiCallLimiter,
   defaultDailyGeminiLimiter,
@@ -9,6 +13,7 @@ import {
 } from './dailyQuota.ts';
 import {
   GEMINI_ATTEMPT_TIMEOUT_MS,
+  GEMINI_TOTAL_DEADLINE_MS,
   geminiSemaphore,
   getGeminiClient,
   MAX_CONCURRENT_PER_IP,
@@ -131,6 +136,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
       maxConcurrentCalls: MAX_CONCURRENT_PER_IP,
       maxConcurrentTotal: MAX_CONCURRENT_TOTAL,
       timeoutSeconds: Math.round(GEMINI_ATTEMPT_TIMEOUT_MS / 1000),
+      totalDeadlineSeconds: Math.round(GEMINI_TOTAL_DEADLINE_MS / 1000),
+      cacheTtlDays: Math.round(DEFAULT_CACHE_TTL_MS / (24 * 60 * 60 * 1000)),
       activeGeminiCalls: geminiSemaphore.getActiveCount(),
       queuedGeminiCalls: geminiSemaphore.getQueuedCount(),
       cacheEntries,

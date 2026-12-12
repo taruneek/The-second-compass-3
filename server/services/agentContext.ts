@@ -75,6 +75,7 @@ export function buildAdaptWeekPrompt(params: {
 
   const systemInstruction =
     `You are the AI Career Agent in Second Compass. ${toneInstruction} ${PERSONALIZATION_RULE} ${CONCISE_BUDGET_RULE} ` +
+    'Keep mini-projects and learning resources suited to the student’s actual path domain (only use GitHub/repos for coding/software paths; use showcaseTip and portfolios/case studies/mood boards/briefs for non-tech paths). ' +
     'Explain clearly in adaptationReason why next week changed based on done/skipped tasks and past doubts.';
 
   return { targetWeekNum, contents, systemInstruction };

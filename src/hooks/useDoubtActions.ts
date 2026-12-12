@@ -56,6 +56,9 @@ export function useDoubtActions({
       messyText: string;
       followUpQuestion?: string;
     }) => {
+      if (doubtLoading) {
+        return;
+      }
       const cleanMessy = sanitizeText(payload.messyText, 500);
       const cleanFollowUp = payload.followUpQuestion
         ? sanitizeText(payload.followUpQuestion, 240)
@@ -132,7 +135,14 @@ export function useDoubtActions({
         }
       }
     },
-    [chosenPath, setState, state.answers, state.doubts, state.roadmap]
+    [
+      chosenPath,
+      doubtLoading,
+      setState,
+      state.answers,
+      state.doubts,
+      state.roadmap,
+    ]
   );
 
   return {

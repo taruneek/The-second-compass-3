@@ -70,6 +70,9 @@ export function useTryItActions({
 
   const loadTaskForCareer = useCallback(
     async (careerId: string, careerTitle: string) => {
+      if (taskLoading) {
+        return;
+      }
       taskControllerRef.current?.abort();
       const controller = new AbortController();
       taskControllerRef.current = controller;
@@ -94,7 +97,7 @@ export function useTryItActions({
         }
       }
     },
-    [answers]
+    [answers, taskLoading]
   );
 
   const handleStartTryIt = useCallback(
@@ -149,7 +152,7 @@ export function useTryItActions({
 
   const handleSubmitTryItAnswer = useCallback(
     async (rawAnswer: string) => {
-      if (!activeTask || !tryItCareer) {
+      if (!activeTask || !tryItCareer || feedbackLoading) {
         return;
       }
       const cleanAnswer = sanitizeText(rawAnswer, 1000);
@@ -211,7 +214,14 @@ export function useTryItActions({
         }
       }
     },
-    [activeEntryId, activeTask, setState, triedTasks, tryItCareer]
+    [
+      activeEntryId,
+      activeTask,
+      feedbackLoading,
+      setState,
+      triedTasks,
+      tryItCareer,
+    ]
   );
 
   const handleSelectTryItRating = useCallback(

@@ -101,6 +101,9 @@ function sanitizeStoredPath(
   if (!title || !whyItFitsYou) {
     return null;
   }
+  const howToTestThis = sanitizeText(raw.howToTestThis, 240);
+  const confidenceNote = sanitizeText(raw.confidenceNote, 240);
+
   return {
     id: sanitizeText(raw.id, 60) || `path-${idx + 1}`,
     title,
@@ -110,6 +113,11 @@ function sanitizeStoredPath(
     honestChallenge:
       sanitizeText(raw.honestChallenge, 360) ||
       'Requires consistent weekly practice outside class.',
+    ...(howToTestThis ? { howToTestThis } : {}),
+    ...(raw.isLowConfidence !== undefined
+      ? { isLowConfidence: Boolean(raw.isLowConfidence) }
+      : {}),
+    ...(confidenceNote ? { confidenceNote } : {}),
   };
 }
 
@@ -152,6 +160,8 @@ function sanitizeStoredWeek(
 
   const adaptationNote = sanitizeText(raw.adaptationNote, 450);
 
+  const showcaseTip = sanitizeText(rawProject.showcaseTip, 220);
+
   return {
     weekNumber,
     theme,
@@ -160,9 +170,8 @@ function sanitizeStoredWeek(
       title:
         sanitizeText(rawProject.title, 90) || `Week ${weekNumber} Mini-Project`,
       description: sanitizeText(rawProject.description, 260),
-      githubTip:
-        sanitizeText(rawProject.githubTip, 220) ||
-        'Push your code with a short README and one screenshot.',
+      githubTip: sanitizeText(rawProject.githubTip, 220),
+      ...(showcaseTip ? { showcaseTip } : {}),
     },
     tasks,
     ...(adaptationNote ? { adaptationNote } : {}),

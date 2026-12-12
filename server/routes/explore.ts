@@ -4,7 +4,12 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import {
+  canonicalizePayload,
+  coalesceInFlight,
+  readCachedResponse,
+  type AsyncCache,
+} from '../cache.ts';
 import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
@@ -118,8 +123,11 @@ export function createExploreRouter(deps: ExploreRouterDeps): Router {
           validateExploreCareerBody(req.body);
 
         const cacheKey = `explore:${canonicalizePayload({ careerId, careerTitle })}`;
-        const cached = (await deps.cache.get(cacheKey)) as
-          ExploredCareerDetails | undefined;
+        const cached = await readCachedResponse<ExploredCareerDetails>(
+          deps.cache,
+          'explore-career',
+          cacheKey
+        );
         if (cached) {
           res.json(
             includeDebug
@@ -129,57 +137,64 @@ export function createExploreRouter(deps: ExploreRouterDeps): Router {
           return;
         }
 
-        const snapshot = formatFocusedSnapshot(answers);
-        const contents =
-          `Career to explain: ${wrapStudentInput(careerTitle, 100)}` +
-          (domainLabel ? ` (${wrapStudentInput(domainLabel, 60)})` : '') +
-          `\nStudent context: ${snapshot}\n` +
-          'Give a plain-English career overview for a confused first-year Indian engineering student. No jargon.';
+        const result = await coalesceInFlight(cacheKey, async () => {
+          const snapshot = formatFocusedSnapshot(answers);
+          const contents =
+            `Career to explain: ${wrapStudentInput(careerTitle, 100)}` +
+            (domainLabel ? ` (${wrapStudentInput(domainLabel, 60)})` : '') +
+            `\nStudent context: ${snapshot}\n` +
+            'Give a plain-English career overview for a first-year Indian college student exploring their direction. No jargon.';
 
-        const systemInstruction =
-          'You are Second Compass explaining a career to a first-year engineering student who knows nothing about the field. ' +
-          'Use short sentences and plain words. Be honest about Indian fresher pay, work hours, and entry difficulty (Easy, Medium, or Hard). ' +
-          'Never invent fake facts, guaranteed salaries, fake courses, or fake links. ' +
-          `Provide exactly 3 short lines for dayInTheLife and 4-5 clear beginner skills. ${PROMPT_INJECTION_GUARD}`;
+          const systemInstruction =
+            'You are Second Compass explaining a career to a first-year college student who knows nothing about the field. ' +
+            'Use short sentences and plain words. Be honest about Indian fresher pay, work hours, and entry difficulty (Easy, Medium, or Hard). ' +
+            'Never invent fake facts, guaranteed salaries, fake courses, or fake links. ' +
+            `Provide exactly 3 short lines for dayInTheLife and 4-5 clear beginner skills. ${PROMPT_INJECTION_GUARD}`;
 
-        const ai = deps.getClient();
-        const response = await generateWithResilientRetries(
-          (modelName) =>
-            ai.models.generateContent({
-              model: modelName,
-              contents,
-              config: {
-                thinkingConfig: FAST_THINKING_CONFIG,
-                systemInstruction,
-                responseMimeType: 'application/json',
-                responseSchema: EXPLORE_CAREER_SCHEMA,
-              },
-            }),
-          deps.retryDelaysMs,
-          undefined,
-          {
-            feature: 'explore-career',
-            clientIp: getClientIp(req),
-            dailyLimiter: deps.dailyLimiter,
-            onAttemptLog: (log) => debugLogs.push(log),
+          const ai = deps.getClient();
+          const response = await generateWithResilientRetries(
+            (modelName) =>
+              ai.models.generateContent({
+                model: modelName,
+                contents,
+                config: {
+                  thinkingConfig: FAST_THINKING_CONFIG,
+                  systemInstruction,
+                  responseMimeType: 'application/json',
+                  responseSchema: EXPLORE_CAREER_SCHEMA,
+                },
+              }),
+            deps.retryDelaysMs,
+            undefined,
+            {
+              feature: 'explore-career',
+              clientIp: getClientIp(req),
+              dailyLimiter: deps.dailyLimiter,
+              onAttemptLog: (log) => debugLogs.push(log),
+            }
+          );
+
+          const parsed = safeParseJson<Record<string, unknown> | null>(
+            response.text ?? '',
+            null
+          );
+          if (!parsed) {
+            throw new Error('Malformed career detail JSON returned.');
           }
-        );
 
-        const parsed = safeParseJson<Record<string, unknown> | null>(
-          response.text ?? '',
-          null
-        );
-        if (!parsed) {
-          throw new Error('Malformed career detail JSON returned.');
-        }
-
-        const career = normalizeExploredCareer(parsed, careerId, careerTitle);
-        await deps.cache.set(cacheKey, career);
+          const career = normalizeExploredCareer(parsed, careerId, careerTitle);
+          await deps.cache.set(cacheKey, career);
+          return { career, debugLogs };
+        });
 
         res.json(
           includeDebug
-            ? { career, cached: false, debugLogs }
-            : { career, cached: false }
+            ? {
+                career: result.career,
+                cached: false,
+                debugLogs: result.debugLogs,
+              }
+            : { career: result.career, cached: false }
         );
       } catch (err) {
         if (err instanceof RequestValidationError) {

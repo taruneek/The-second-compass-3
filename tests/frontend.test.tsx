@@ -14,6 +14,7 @@ import {
 
 import App from '../src/App.tsx';
 import { AboutPrivacyModal } from '../src/components/AboutPrivacyModal.tsx';
+import { AgentChatPanel } from '../src/components/AgentChatPanel.tsx';
 import { AskHubView } from '../src/components/AskHubView.tsx';
 import { BottomNav } from '../src/components/BottomNav.tsx';
 import { CareerAgentDashboard } from '../src/components/CareerAgentDashboard.tsx';
@@ -50,7 +51,11 @@ import { useCompassApp } from '../src/hooks/useCompassApp.ts';
 import { useExploreActions } from '../src/hooks/useExploreActions.ts';
 import { useTryItActions } from '../src/hooks/useTryItActions.ts';
 import { createInitialState } from '../src/services/storage.ts';
-import type { StudentState } from '../src/types/career.ts';
+import type {
+  CareerPathSuggestion,
+  RoadmapWeek,
+  StudentState,
+} from '../src/types/career.ts';
 
 async function assertZeroAxeViolations(
   container: HTMLElement,
@@ -659,8 +664,16 @@ test('useCompassApp runs live path suggestion, roadmap generation, single-week r
       await hookApi!.runSuggestPaths(DEMO_STUDENT_ANSWERS);
     });
 
+    // Step 1: Generating roadmap only fetches Week 1 automatically (lazy Weeks 2-4)
     await act(async () => {
       await hookApi!.runGenerateRoadmap(SAMPLE_CAREER_PATHS[0]);
+    });
+    assert.equal(hookApi!.state.roadmap.length, 1);
+    assert.equal(hookApi!.failedWeeks[2], undefined);
+
+    // Step 2: Opening Week 2 lazily loads Week 2 and surfaces its failure
+    await act(async () => {
+      await hookApi!.handleSelectWeek(2);
     });
     assert.equal(hookApi!.failedWeeks[2], 'Temporary overload');
 
@@ -668,6 +681,12 @@ test('useCompassApp runs live path suggestion, roadmap generation, single-week r
       await hookApi!.handleRetrySingleWeek(2);
     });
     assert.equal(hookApi!.failedWeeks[2], undefined);
+
+    // Step 3: Opening Weeks 3 and 4 lazily fetches them
+    await act(async () => {
+      await hookApi!.handleSelectWeek(3);
+      await hookApi!.handleSelectWeek(4);
+    });
 
     // Cached 4-week roadmap hit reuses existing personalized weeks without refetching
     await act(async () => {
@@ -779,7 +798,7 @@ test('useCompassApp runs live path suggestion, roadmap generation, single-week r
     assert.equal(hookApi!.state.roadmap.length, 4);
     assert.equal(hookApi!.state.chosenPathId, SAMPLE_CAREER_PATHS[2].id);
 
-    // Re-mock 503 to verify runSuggestPaths falls back cleanly to sample paths
+    // Re-mock 503 to verify runSuggestPaths NEVER silently injects sample paths on live error
     globalThis.fetch = (async () =>
       new Response(JSON.stringify({ error: 'Gemini overloaded' }), {
         status: 503,
@@ -790,8 +809,9 @@ test('useCompassApp runs live path suggestion, roadmap generation, single-week r
         forceRefresh: true,
       });
     });
-    assert.equal(hookApi!.state.isSampleResult, true);
-    assert.equal(hookApi!.state.suggestedPaths.length, 3);
+    assert.equal(hookApi!.state.isSampleResult, false);
+    assert.equal(hookApi!.state.suggestedPaths.length, 0);
+    assert.equal(hookApi!.state.chosenPathId, null);
     assert.equal(
       hookApi!.suggestError,
       'Gemini is very busy right now. Your answers are saved, so tap Try again in a moment.'
@@ -946,6 +966,7 @@ test('HomeScreen, ExploreView, TryItModal, SkillGapChecklist, BottomNav, SmartAg
   assert.ok(screen.getByText(/Explore another career/i));
   assert.ok(screen.getByText(/Retake quiz/i));
   assert.ok(screen.getByText(/Enjoyed: Yes/i));
+  assert.equal(screen.queryByText(/Hackathons & internships/i), null);
   fireEvent.click(screen.getByRole('button', { name: /Mark this done/i }));
   assert.equal(completedTaskCalled, true);
   cleanup();
@@ -1171,7 +1192,7 @@ test('App stage navigation moves keyboard focus to the new view primary heading 
   await waitFor(() => {
     const active = document.activeElement as HTMLElement | null;
     assert.equal(active?.tagName, 'H1');
-    assert.match(active?.textContent ?? '', /Which engineering branch/i);
+    assert.match(active?.textContent ?? '', /Which stream or branch/i);
     assert.equal(active?.tabIndex, -1);
   });
 
@@ -1574,54 +1595,27 @@ test('App stage navigation skips hidden/aria-hidden headings and focuses the new
   }
 });
 
-test('OpportunitiesPanel renders grounded hackathons/internships with verified sources and passes axe audit', async () => {
+test('OpportunitiesPanel renders honest Coming soon placeholder with zero fabricated listings and passes axe audit', async () => {
   const { OpportunitiesPanel } =
     await import('../src/components/OpportunitiesPanel.tsx');
-  const { getSampleOpportunitiesForCareer } =
-    await import('../src/data/demoSample.ts');
 
-  const sample = {
-    ...getSampleOpportunitiesForCareer('Creative Technologist & UI Engineer'),
-    usedLiveSearch: true,
-    verifiedSources: [
-      {
-        title: 'Devfolio Hackathons',
-        url: 'https://devfolio.co/hackathons',
-      },
-    ],
-  };
-
-  let prepClickedTitle = '';
   const { container } = render(
     React.createElement(
       'main',
       null,
       React.createElement(OpportunitiesPanel, {
-        careerKey: 'ui-ux-frontend-engineering',
         careerTitle: 'Creative Technologist & UI Engineer',
-        opportunitiesByKey: {
-          'ui-ux-frontend-engineering:all': sample,
-        },
-        isLoading: false,
-        error: null,
-        onLoadOpportunities: () => {},
-        onAskPrep: (opp) => {
-          prepClickedTitle = opp.title;
-        },
       })
     )
   );
 
-  await assertZeroAxeViolations(container, 'OpportunitiesPanel');
-  assert.ok(screen.getByText(/MLH Beginner-Friendly Weekend Hackathons/i));
-  assert.ok(screen.getByText(/Web sources verified via Google Search/i));
-  assert.ok(screen.getByText('Devfolio Hackathons'));
-
-  const prepButtons = screen.getAllByRole('button', {
-    name: /Ask Agent how to prep/i,
-  });
-  fireEvent.click(prepButtons[0]);
-  assert.equal(prepClickedTitle, 'MLH Beginner-Friendly Weekend Hackathons');
+  await assertZeroAxeViolations(container, 'OpportunitiesPanel Coming Soon');
+  assert.ok(screen.getByText(/Coming soon/i));
+  assert.ok(
+    screen.getByText(/made-up deadlines, unverified eligibility notes/i)
+  );
+  assert.equal(screen.queryByText(/MLH Beginner-Friendly/i), null);
+  assert.equal(container.querySelectorAll('a[href]').length, 0);
 });
 
 test('MyCompassCard downloads JSON backup, restores valid JSON, rejects bad JSON, and passes axe audit', async () => {
@@ -1797,71 +1791,142 @@ test('CareerAgentDashboard downloads Weekly Schedule (.ics) for the active week'
   }
 });
 
-test('OpportunitiesPanel supports Save and Applied bookmarking, Saved & Applied filter, and passes axe audit', async () => {
-  const { OpportunitiesPanel } =
-    await import('../src/components/OpportunitiesPanel.tsx');
-  const { getSampleOpportunitiesForCareer } =
-    await import('../src/data/demoSample.ts');
+test('SuggestPaths stays unselected, displays exploratory confidence note & 15-min test, and passes axe audit', async () => {
+  const exploratoryPaths = SAMPLE_CAREER_PATHS.map((p, idx) => ({
+    ...p,
+    id: `exp-${idx + 1}`,
+    title: `Exploratory Direction ${idx + 1}`,
+    howToTestThis: `Do a 15-minute trial exercise for Direction ${idx + 1}.`,
+    isLowConfidence: true,
+    confidenceNote:
+      'Certainty is low because your answers point in several directions — treat these as quick experiments.',
+  }));
 
-  const sample = getSampleOpportunitiesForCareer(
-    'Creative Technologist & UI Engineer'
-  );
+  let selectedTitle = '';
+  let showDifferentCalled = false;
 
-  function BookmarkHarness() {
-    const [statusMap, setStatusMap] = React.useState<
-      Record<string, 'saved' | 'applied'>
-    >({});
-
-    return React.createElement(
+  const { container } = render(
+    React.createElement(
       'main',
       null,
-      React.createElement(OpportunitiesPanel, {
-        careerKey: 'ui-ux-frontend-engineering',
-        careerTitle: 'Creative Technologist & UI Engineer',
-        opportunitiesByKey: {
-          'ui-ux-frontend-engineering:all': sample,
-        },
-        opportunityStatusById: statusMap,
+      React.createElement(SuggestPaths, {
+        paths: exploratoryPaths,
+        chosenPathId: null,
+        isDemo: false,
+        isSampleResult: false,
         isLoading: false,
         error: null,
-        onLoadOpportunities: () => {},
-        onSetOpportunityStatus: (id, status) => {
-          setStatusMap((prev) => {
-            const next = { ...prev };
-            if (next[id] === status) {
-              delete next[id];
-            } else {
-              next[id] = status;
-            }
-            return next;
-          });
+        onSelectPath: (p) => {
+          selectedTitle = p.title;
         },
+        onEditAnswers: () => {},
+        onRegenerate: () => {
+          showDifferentCalled = true;
+        },
+        onOpenRoadmap: () => {},
+        onOpenAsk: () => {},
       })
+    )
+  );
+
+  await assertZeroAxeViolations(container, 'SuggestPaths Exploratory');
+  assert.ok(
+    screen.getByText(
+      /Exploratory mode · Low confidence based on broad answers/i
+    )
+  );
+  assert.equal(screen.getAllByText(/How to find out if this fits/i).length, 3);
+  assert.ok(screen.getByText(/Do a 15-minute trial exercise for Direction 1/i));
+
+  const chooseButtons = screen.getAllByRole('button', {
+    name: /Choose this path/i,
+  });
+  assert.equal(chooseButtons.length, 3);
+  fireEvent.click(chooseButtons[1]);
+  assert.equal(selectedTitle, 'Exploratory Direction 2');
+
+  const diffBtn = screen.getByRole('button', {
+    name: /None of these fit, show me 3 different ones/i,
+  });
+  fireEvent.click(diffBtn);
+  assert.equal(showDifferentCalled, true);
+});
+
+test('useCompassApp sends excludePaths on regeneration and never auto-selects a path', async () => {
+  dom.window.localStorage.clear();
+  const origFetch = globalThis.fetch;
+  const capturedBodies: Array<{
+    excludePaths?: string[];
+    forceRefresh?: boolean;
+  }> = [];
+
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body ?? '{}')) as {
+      excludePaths?: string[];
+      forceRefresh?: boolean;
+    };
+    capturedBodies.push(body);
+    const batchOffset = capturedBodies.length;
+    const paths = SAMPLE_CAREER_PATHS.map((p, idx) => ({
+      ...p,
+      id: `batch-${batchOffset}-${idx + 1}`,
+      title: `Batch ${batchOffset} Path ${idx + 1}`,
+    }));
+    const streamBody = new ReadableStream({
+      start(controller) {
+        const enc = new TextEncoder();
+        for (const p of paths) {
+          controller.enqueue(
+            enc.encode(`event: path\ndata: ${JSON.stringify({ path: p })}\n\n`)
+          );
+        }
+        controller.enqueue(
+          enc.encode('event: done\ndata: {"count":3,"debugLogs":[]}\n\n')
+        );
+        controller.close();
+      },
+    });
+    return new Response(streamBody, { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    let hookApi: ReturnType<typeof useCompassApp> | null = null;
+    function Harness() {
+      const api = useCompassApp();
+      hookApi = api;
+      return React.createElement('div', null, api.state.stage);
+    }
+
+    const { unmount } = render(React.createElement(Harness));
+
+    await act(async () => {
+      await hookApi!.runSuggestPaths(DEMO_STUDENT_ANSWERS);
+    });
+
+    assert.equal(hookApi!.state.stage, 'suggest');
+    assert.equal(hookApi!.state.chosenPathId, null);
+    assert.equal(hookApi!.state.roadmap.length, 0);
+    assert.deepEqual(capturedBodies[0].excludePaths ?? [], []);
+
+    const firstExcludedLabels = hookApi!.state.suggestedPaths.map(
+      (p) => `${p.title} (${p.domainLabel})`
     );
+    await act(async () => {
+      await hookApi!.runSuggestPaths(DEMO_STUDENT_ANSWERS, {
+        forceRefresh: true,
+        excludePaths: firstExcludedLabels,
+      });
+    });
+
+    assert.equal(hookApi!.state.stage, 'suggest');
+    assert.equal(hookApi!.state.chosenPathId, null);
+    assert.deepEqual(capturedBodies[1].excludePaths, firstExcludedLabels);
+    assert.equal(hookApi!.state.suggestedPaths[0].title, 'Batch 2 Path 1');
+
+    unmount();
+  } finally {
+    globalThis.fetch = origFetch;
   }
-
-  const { container } = render(React.createElement(BookmarkHarness));
-  const firstTitle = sample.opportunities[0].title;
-  const secondTitle = sample.opportunities[1].title;
-
-  fireEvent.click(
-    screen.getByRole('button', { name: new RegExp(`^Save ${firstTitle}`, 'i') })
-  );
-  assert.ok(screen.getByRole('button', { name: /Saved & Applied \(1\)/i }));
-
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: new RegExp(`Mark applied for ${firstTitle}`, 'i'),
-    })
-  );
-  await assertZeroAxeViolations(container, 'OpportunitiesPanel Bookmarks');
-
-  // Filter to Saved & Applied shows only the bookmarked card
-  fireEvent.click(
-    screen.getByRole('button', { name: /Saved & Applied \(1\)/i })
-  );
-  assert.ok(screen.getByText(firstTitle));
-  assert.equal(screen.queryByText(secondTitle), null);
 });
 
 test('App footer About & Privacy button opens modal, passes axe audit, and restores focus on Escape', async () => {
@@ -2035,7 +2100,7 @@ test('App renders 404 NotFoundView on unknown paths, returns to app root on clic
     screen.getByRole('button', { name: /Back to Second Compass/i })
   );
   await waitFor(() => assert.equal(dom.window.location.pathname, '/'));
-  assert.ok(screen.getByText(/Not sure where engineering/i));
+  assert.ok(screen.getByText(/Not sure where your degree/i));
 
   appRes.unmount();
   cleanup();
@@ -2098,4 +2163,289 @@ test('ErrorBoundary recovers via Reset & Start Over and ErrorRetry invokes retry
     console.error = origConsoleError;
     cleanup();
   }
+});
+
+test('ErrorRetry, RoadmapView, SuggestPaths, and AgentChatPanel disable active retries and show slow-wait status', () => {
+  const errRetryRes = render(
+    React.createElement(ErrorRetry, {
+      message: 'Temporary issue loading paths.',
+      isRetrying: true,
+      onRetry: () => {},
+    })
+  );
+  const retryBtn = screen.getByRole('button', {
+    name: /Retrying\.\.\./i,
+  }) as HTMLButtonElement;
+  assert.equal(retryBtn.disabled, true);
+  errRetryRes.unmount();
+
+  const roadmapRes = render(
+    React.createElement(RoadmapView, {
+      chosenPath: SAMPLE_CAREER_PATHS[0],
+      roadmap: [getSampleRoadmapForPath(SAMPLE_CAREER_PATHS[0].id)[0]],
+      loadingWeeks: [2],
+      failedWeeks: { 2: 'Gemini is busy.' },
+      streamedWeekOneTheme: null,
+      isSampleResult: false,
+      isLoadingWeekOne: false,
+      activeWeekNumber: 2,
+      slowWaitThresholdSec: 0,
+      onSelectWeek: () => {},
+      onRetryWeek: () => {},
+      onRefreshLiveRoadmap: () => {},
+      onBackToPaths: () => {},
+      onOpenAgent: () => {},
+    })
+  );
+  assert.ok(
+    screen.getByText(/Still working, Gemini is busy/i),
+    'RoadmapView should show slow-wait progress text when threshold is reached'
+  );
+  assert.ok(
+    screen.getAllByText(/Tap to load/i).length >= 2,
+    'Unloaded Week 3 and Week 4 tabs should show Tap to load'
+  );
+  const weekRetryBtn = screen.getByRole('button', {
+    name: /Retrying\.\.\./i,
+  }) as HTMLButtonElement;
+  assert.equal(weekRetryBtn.disabled, true);
+  roadmapRes.unmount();
+
+  const suggestRes = render(
+    React.createElement(SuggestPaths, {
+      paths: [],
+      chosenPathId: null,
+      isDemo: false,
+      isSampleResult: false,
+      isLoading: true,
+      error: null,
+      slowWaitThresholdSec: 0,
+      onSelectPath: () => {},
+      onEditAnswers: () => {},
+      onRegenerate: () => {},
+      onOpenRoadmap: () => {},
+      onOpenAsk: () => {},
+    })
+  );
+  assert.ok(
+    screen.getByText(/Still working, Gemini is busy/i),
+    'SuggestPaths should show slow-wait progress text when threshold is reached'
+  );
+  suggestRes.unmount();
+
+  const chatRes = render(
+    React.createElement(AgentChatPanel, {
+      chosenPathTitle: SAMPLE_CAREER_PATHS[0].title,
+      honestMode: false,
+      chatMessages: [],
+      isChatLoading: true,
+      chatError: 'Request failed',
+      onToggleHonestMode: () => {},
+      onSendChat: () => {},
+      onRetryChat: () => {},
+    })
+  );
+  const chatRetryBtn = screen.getByRole('button', {
+    name: /Retrying\.\.\./i,
+  }) as HTMLButtonElement;
+  assert.equal(chatRetryBtn.disabled, true);
+  chatRes.unmount();
+  cleanup();
+});
+
+test('Part D: WelcomeScreen inclusive copy, Question 2 compact emoji chips (max 3 + counter + note), and conditional GitHub tip', async () => {
+  // 1. WelcomeScreen welcomes all streams while keeping engineering default
+  const welcomeRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(WelcomeScreen, {
+        onStartDiscover: () => {},
+        onTryDemo: () => {},
+        onOpenAsk: () => {},
+      })
+    )
+  );
+  await assertZeroAxeViolations(welcomeRes.container, 'Part D WelcomeScreen');
+  assert.ok(
+    screen.getByText(/Built for first-year engineering & college students/i)
+  );
+  assert.ok(screen.getByText(/commerce and business/i));
+  assert.ok(screen.getByText(/fashion and media/i));
+  cleanup();
+
+  // 2. DiscoverFlow Question 2 renders wrapping pill chips capped at 3 via real DiscoverFlow logic
+  function InteractiveDiscoverHarness() {
+    const [answers, setAnswers] = React.useState(createEmptyAnswers());
+    const [step, setStep] = React.useState(1); // Start directly on Q2 (creativeInterests)
+
+    return React.createElement(DiscoverFlow, {
+      answers,
+      currentIndex: step,
+      onChangeIndex: setStep,
+      onUpdateAnswer: (key, selected, note) => {
+        setAnswers((prev) => ({
+          ...prev,
+          [key]: { selected, note },
+        }));
+      },
+      onComplete: () => {},
+      onTryDemo: () => {},
+      onOpenAsk: () => {},
+    });
+  }
+
+  const discoverRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(InteractiveDiscoverHarness)
+    )
+  );
+  await assertZeroAxeViolations(discoverRes.container, 'DiscoverFlow Q2 Chips');
+
+  assert.ok(
+    screen.getByRole('heading', {
+      name: /What do you enjoy doing or thinking about\? Pick up to 3\./i,
+    })
+  );
+  assert.ok(screen.getByText('0 of 3'));
+
+  const fashionChip = screen.getByRole('button', {
+    name: /Fashion, style & beauty/i,
+  });
+  const writingChip = screen.getByRole('button', {
+    name: /Writing, stories & languages/i,
+  });
+  const businessChip = screen.getByRole('button', {
+    name: /Money, business & startups/i,
+  });
+  const codingChip = screen.getByRole('button', {
+    name: /Coding & making apps/i,
+  });
+
+  // Compact pill class check
+  assert.equal(fashionChip.className.includes('rounded-full'), true);
+
+  fireEvent.click(fashionChip);
+  fireEvent.click(writingChip);
+  assert.ok(screen.getByText('2 of 3'));
+
+  fireEvent.click(businessChip);
+  assert.ok(screen.getByText('3 of 3'));
+
+  // 4th selection is blocked cleanly
+  fireEvent.click(codingChip);
+  assert.equal(codingChip.getAttribute('aria-pressed'), 'false');
+  assert.ok(screen.getByText('3 of 3'));
+
+  // Special exclusive chip "Not sure yet" resets topic pills
+  const notSureChip = screen.getByRole('button', { name: /Not sure yet/i });
+  fireEvent.click(notSureChip);
+  assert.equal(notSureChip.getAttribute('aria-pressed'), 'true');
+  assert.equal(fashionChip.getAttribute('aria-pressed'), 'false');
+
+  // Note field accepts Hinglish / informal note
+  const noteInput = screen.getByLabelText(
+    /Something more specific\? Type it here/i
+  ) as HTMLTextAreaElement;
+  fireEvent.change(noteInput, {
+    target: {
+      value: 'Main campus me thrifting aur old clothes restyle karta hoon',
+    },
+  });
+  assert.match(noteInput.value, /thrifting/);
+  cleanup();
+
+  // 3. RoadmapView shows GitHub tip ONLY on technical paths
+  const fashionPath: CareerPathSuggestion = {
+    id: 'sustainable-fashion-strategist',
+    title: 'Sustainable Fashion & Brand Strategist',
+    domainLabel: 'Fashion · Sustainability + Merchandising',
+    whyItFitsYou: 'Combines your love of thrifting with brand storytelling.',
+    skillsNeeded: ['Garment upcycling', 'Moodboard craft', 'Brand pricing'],
+    honestChallenge: 'Early fashion roles require strong portfolio proof.',
+  };
+  const nonTechWeek: RoadmapWeek = {
+    weekNumber: 1,
+    theme: 'Thrift capsule moodboard',
+    skills: [
+      {
+        name: 'Visual Moodboards',
+        summary: 'Organize fabric and silhouette references.',
+        resourceName: 'Canva Design School',
+        resourceUrl: 'https://www.canva.com/designschool/',
+      },
+    ],
+    project: {
+      title: '3-look upcycled denim mini lookbook',
+      description: 'Restyle one old denim piece and photograph 3 angles.',
+      githubTip: '',
+      showcaseTip:
+        'Export a 4-slide PDF lookbook or Canva portfolio card to share.',
+    },
+    tasks: [
+      {
+        id: 'f1',
+        label: 'Collect 5 upcycling photo references',
+        estimatedTime: '45m',
+        done: false,
+      },
+    ],
+  };
+
+  const nonTechRoadmapRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(RoadmapView, {
+        chosenPath: fashionPath,
+        roadmap: [nonTechWeek],
+        loadingWeeks: [],
+        failedWeeks: {},
+        streamedWeekOneTheme: null,
+        isSampleResult: false,
+        isLoadingWeekOne: false,
+        activeWeekNumber: 1,
+        onSelectWeek: () => {},
+        onRetryWeek: () => {},
+        onRefreshLiveRoadmap: () => {},
+        onBackToPaths: () => {},
+        onOpenAgent: () => {},
+      })
+    )
+  );
+  await assertZeroAxeViolations(
+    nonTechRoadmapRes.container,
+    'Non-tech RoadmapView'
+  );
+  assert.equal(screen.queryByText(/Put this on GitHub/i), null);
+  assert.ok(screen.getByText(/How to showcase this/i));
+  assert.ok(screen.getByText(/4-slide PDF lookbook/i));
+  cleanup();
+
+  const techRoadmapRes = render(
+    React.createElement(
+      'main',
+      null,
+      React.createElement(RoadmapView, {
+        chosenPath: SAMPLE_CAREER_PATHS[0],
+        roadmap: [getSampleRoadmapForPath(SAMPLE_CAREER_PATHS[0].id)[0]],
+        loadingWeeks: [],
+        failedWeeks: {},
+        streamedWeekOneTheme: null,
+        isSampleResult: false,
+        isLoadingWeekOne: false,
+        activeWeekNumber: 1,
+        onSelectWeek: () => {},
+        onRetryWeek: () => {},
+        onRefreshLiveRoadmap: () => {},
+        onBackToPaths: () => {},
+        onOpenAgent: () => {},
+      })
+    )
+  );
+  assert.ok(screen.getByText(/Put this on GitHub/i));
+  techRoadmapRes.unmount();
+  cleanup();
 });

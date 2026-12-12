@@ -20,19 +20,19 @@ export function WelcomeScreen({
       num: '01',
       bearing: 38,
       title: 'Discover in 8 quick questions',
-      desc: 'Share your branch, creative hobbies, what you dislike about studying, and realistic weekly hours.',
+      desc: 'Share your stream or branch, what pulls your curiosity, what drains you, and realistic weekly hours.',
     },
     {
       num: '02',
       bearing: 118,
       title: 'See 3 paths built around you',
-      desc: 'Creative-tech and engineering directions explained in plain words—with honest trade-offs.',
+      desc: 'Directions across engineering, business, design, media, law, science, health, or bridge fields—with honest trade-offs.',
     },
     {
       num: '03',
       bearing: 212,
       title: 'Get a 4-week starter roadmap',
-      desc: 'Three skills with free resources, one small project per week, and a practical GitHub tip.',
+      desc: 'Three skills with free resources, one small project per week, and a field-matched portfolio or GitHub tip.',
     },
     {
       num: '04',
@@ -65,7 +65,8 @@ export function WelcomeScreen({
                     Second Compass
                   </span>
                   <span className="block text-xs text-[#566661]">
-                    For first-year engineering students
+                    Built for first-year engineering &amp; college students
+                    across every stream
                   </span>
                 </div>
               </div>
@@ -75,14 +76,15 @@ export function WelcomeScreen({
             </div>
 
             <h1 className="font-display text-3xl font-semibold leading-[1.15] tracking-tight text-[#17211F] text-balance sm:text-5xl">
-              Not sure where engineering is taking you yet?
+              Not sure where your degree is taking you yet?
             </h1>
 
             <p className="mt-4 max-w-xl text-base leading-relaxed text-[#4E5E59] sm:text-lg">
-              First year is noisy—everyone tells you to grind DSA, chase trends,
-              or copy someone else’s checklist. Second Compass listens to how
-              you actually think, what you enjoy creating, and maps a realistic
-              direction you can test this month.
+              Starting college is noisy—everyone tells you to chase hype or copy
+              someone else’s checklist. Whether you are in engineering, commerce
+              and business, science, arts and humanities, design, fashion and
+              media, law, or health, Second Compass listens to how you think and
+              maps realistic paths you can test this month.
             </p>
           </div>
 

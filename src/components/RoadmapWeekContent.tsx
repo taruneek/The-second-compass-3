@@ -1,16 +1,24 @@
-import { ArrowRight, ExternalLink, FolderGit2, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  Briefcase,
+  ExternalLink,
+  FolderGit2,
+  Sparkles,
+} from 'lucide-react';
 import type { RoadmapWeek } from '../types/career';
 import { HelpfulFeedback } from './HelpfulFeedback';
 
 interface RoadmapWeekContentProps {
   activeWeek: RoadmapWeek;
   isSelectedWeekLoading: boolean;
+  isTechnicalPath?: boolean;
   onOpenAgent: () => void;
 }
 
 export function RoadmapWeekContent({
   activeWeek,
   isSelectedWeekLoading,
+  isTechnicalPath = true,
   onOpenAgent,
 }: RoadmapWeekContentProps) {
   return (
@@ -108,18 +116,33 @@ export function RoadmapWeekContent({
             {activeWeek.project.description}
           </p>
 
-          <div className="mt-6 rounded-2xl border border-[#DCE2DF] bg-[#F4F6F5] p-4 sm:p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#17211F]">
-              <FolderGit2
-                className="h-4 w-4 text-[#0F766E]"
-                aria-hidden="true"
-              />
-              <span>Put this on GitHub</span>
+          {isTechnicalPath && activeWeek.project.githubTip ? (
+            <div className="mt-6 rounded-2xl border border-[#DCE2DF] bg-[#F4F6F5] p-4 sm:p-5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#17211F]">
+                <FolderGit2
+                  className="h-4 w-4 text-[#0F766E]"
+                  aria-hidden="true"
+                />
+                <span>Put this on GitHub</span>
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-[#394844]">
+                {activeWeek.project.githubTip}
+              </p>
             </div>
-            <p className="mt-2 text-sm leading-relaxed text-[#394844]">
-              {activeWeek.project.githubTip}
-            </p>
-          </div>
+          ) : activeWeek.project.showcaseTip ? (
+            <div className="mt-6 rounded-2xl border border-[#DCE2DF] bg-[#F4F6F5] p-4 sm:p-5">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#17211F]">
+                <Briefcase
+                  className="h-4 w-4 text-[#0F766E]"
+                  aria-hidden="true"
+                />
+                <span>How to showcase this</span>
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-[#394844]">
+                {activeWeek.project.showcaseTip}
+              </p>
+            </div>
+          ) : null}
         </div>
 
         <div className="rounded-3xl border border-[#DCE2DF] bg-[#EDF2F0]/80 p-5 sm:p-6">

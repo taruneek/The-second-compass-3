@@ -194,7 +194,9 @@ export function DoubtDecoder({
       )}
 
       {/* Error State */}
-      {error && !isLoading && <ErrorRetry message={error} onRetry={onRetry} />}
+      {error && !isLoading && (
+        <ErrorRetry message={error} isRetrying={isLoading} onRetry={onRetry} />
+      )}
 
       {/* Latest Decoded Result: 3 Clean Cards + Follow-up Buttons */}
       {latestDoubt && !isLoading && !error && (
@@ -258,8 +260,9 @@ export function DoubtDecoder({
                   <button
                     key={q}
                     type="button"
+                    disabled={isLoading}
                     onClick={() => handleFollowUp(q)}
-                    className="inline-flex min-h-[44px] items-center justify-start rounded-2xl border border-[#DCE2DF] bg-[#FAFBFB] px-4 py-2.5 text-left text-sm font-medium text-[#17211F] transition-colors hover:border-[#0F766E] hover:bg-[#F2F8F7] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
+                    className="inline-flex min-h-[44px] items-center justify-start rounded-2xl border border-[#DCE2DF] bg-[#FAFBFB] px-4 py-2.5 text-left text-sm font-medium text-[#17211F] transition-colors hover:border-[#0F766E] hover:bg-[#F2F8F7] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F766E]"
                   >
                     {q}
                   </button>

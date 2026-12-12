@@ -8,11 +8,7 @@ import {
 } from 'react';
 import { computeAnswersHash } from '../data/questions';
 import { fetchRoadmapWeek, streamRoadmapWeek } from '../services/api';
-import type {
-  CareerPathSuggestion,
-  DiscoverAnswers,
-  StudentState,
-} from '../types/career';
+import type { CareerPathSuggestion, StudentState } from '../types/career';
 import { isAbortError, toFriendlyErrorMessage } from '../utils/errors';
 import {
   applyGeneratedWeekToState,
@@ -45,6 +41,8 @@ export function useRoadmapActions({
   const roadmapControllerRef = useRef<AbortController | null>(null);
   const retryControllersRef = useRef<Map<number, AbortController>>(new Map());
 
+  const inFlightWeeksRef = useRef<Set<string>>(new Set());
+
   const abortAllRoadmapRequests = useCallback(() => {
     roadmapControllerRef.current?.abort();
     roadmapControllerRef.current = null;
@@ -52,6 +50,7 @@ export function useRoadmapActions({
       controller.abort();
     }
     retryControllersRef.current.clear();
+    inFlightWeeksRef.current.clear();
   }, []);
 
   const createRoadmapController = useCallback(() => {
@@ -101,69 +100,6 @@ export function useRoadmapActions({
     };
   }, [abortAllRoadmapRequests]);
 
-  const fetchRemainingWeeksParallel = useCallback(
-    async (
-      answersToUse: DiscoverAnswers,
-      path: CareerPathSuggestion,
-      hash: string,
-      weekNums: number[],
-      weekOneContext: string,
-      signal?: AbortSignal
-    ) => {
-      if (weekNums.length === 0) {
-        return;
-      }
-      setLoadingWeeks((prev) => Array.from(new Set([...prev, ...weekNums])));
-      setFailedWeeks((prev) => {
-        const copy = { ...prev };
-        for (const n of weekNums) {
-          delete copy[n];
-        }
-        return copy;
-      });
-
-      const queue = [...weekNums];
-      const workers = Array.from(
-        { length: Math.min(2, queue.length) },
-        async () => {
-          while (queue.length > 0 && !signal?.aborted) {
-            const weekNum = queue.shift();
-            if (!weekNum) {
-              break;
-            }
-            try {
-              const week = await fetchRoadmapWeek(
-                {
-                  answers: answersToUse,
-                  chosenPath: path,
-                  weekNumber: weekNum,
-                  weekOneContext,
-                },
-                { signal }
-              );
-              setState((prev) =>
-                applyGeneratedWeekToState(prev, path.id, hash, week)
-              );
-            } catch (err) {
-              if (isAbortError(err)) {
-                return;
-              }
-              setFailedWeeks((prev) => ({
-                ...prev,
-                [weekNum]: toFriendlyErrorMessage(err, WEEK_RETRY_FALLBACK),
-              }));
-            } finally {
-              setLoadingWeeks((prev) => prev.filter((n) => n !== weekNum));
-            }
-          }
-        }
-      );
-
-      await Promise.all(workers);
-    },
-    [setState]
-  );
-
   const runGenerateRoadmap = useCallback(
     async (path: CareerPathSuggestion, forceRefresh = false) => {
       const hash = computeAnswersHash(state.answers);
@@ -171,33 +107,28 @@ export function useRoadmapActions({
       if (!forceRefresh && activeRoadmapRunRef.current === runKey) {
         setState((prev) => ({
           ...prev,
-          stage: 'plan',
+          stage: 'roadmap',
           chosenPathId: path.id,
         }));
         return;
       }
 
-      const {
-        liveCached,
-        cachedWeek1,
-        missingWeeks,
-        immediateRoadmap,
-        isFullyCached,
-      } = resolveCachedRoadmapForPath(
-        state.roadmapsByPathId,
-        path,
-        hash,
-        forceRefresh
-      );
+      const { cachedWeek1, immediateRoadmap, hasCachedWeekOne } =
+        resolveCachedRoadmapForPath(
+          state.roadmapsByPathId,
+          path,
+          hash,
+          forceRefresh
+        );
 
-      if (isFullyCached) {
+      if (hasCachedWeekOne && cachedWeek1) {
         resetRoadmapTransientState();
         setState((prev) => ({
           ...prev,
           stage: 'plan',
           chosenPathId: path.id,
           isSampleResult: false,
-          roadmap: liveCached,
+          roadmap: immediateRoadmap,
           activeWeekNumber: 1,
         }));
         return;
@@ -218,51 +149,35 @@ export function useRoadmapActions({
         chatMessages: [],
       }));
 
-      let week1 = cachedWeek1;
+      // Generate only Week 1 up front so Weeks 2-4 do zero unnecessary Gemini calls until opened
+      setWeekOneLoading(true);
       try {
-        if (!week1) {
-          setWeekOneLoading(true);
-          try {
-            week1 = await streamRoadmapWeek(
-              { answers: state.answers, chosenPath: path, weekNumber: 1 },
-              {
-                onPartialTheme: setStreamedWeekOneTheme,
-                signal: controller.signal,
-              }
-            );
-            setState((prev) =>
-              applyGeneratedWeekToState(
-                prev,
-                path.id,
-                hash,
-                week1!,
-                immediateRoadmap
-              )
-            );
-          } catch (err) {
-            if (isAbortError(err)) {
-              return;
-            }
-            setFailedWeeks((prev) => ({
-              ...prev,
-              1: toFriendlyErrorMessage(err, WEEK_RETRY_FALLBACK),
-            }));
-            return;
-          } finally {
-            setWeekOneLoading(false);
-            setStreamedWeekOneTheme(null);
+        const week1 = await streamRoadmapWeek(
+          { answers: state.answers, chosenPath: path, weekNumber: 1 },
+          {
+            onPartialTheme: setStreamedWeekOneTheme,
+            signal: controller.signal,
           }
-        }
-
-        await fetchRemainingWeeksParallel(
-          state.answers,
-          path,
-          hash,
-          missingWeeks,
-          buildWeekOneContext(week1),
-          controller.signal
         );
+        setState((prev) =>
+          applyGeneratedWeekToState(
+            prev,
+            path.id,
+            hash,
+            week1,
+            immediateRoadmap
+          )
+        );
+      } catch (err) {
+        if (!isAbortError(err)) {
+          setFailedWeeks((prev) => ({
+            ...prev,
+            1: toFriendlyErrorMessage(err, WEEK_RETRY_FALLBACK),
+          }));
+        }
       } finally {
+        setWeekOneLoading(false);
+        setStreamedWeekOneTheme(null);
         releaseRoadmapController(controller);
         if (activeRoadmapRunRef.current === runKey) {
           activeRoadmapRunRef.current = null;
@@ -271,7 +186,6 @@ export function useRoadmapActions({
     },
     [
       createRoadmapController,
-      fetchRemainingWeeksParallel,
       releaseRoadmapController,
       resetRoadmapTransientState,
       setState,
@@ -280,11 +194,100 @@ export function useRoadmapActions({
     ]
   );
 
+  const ensureWeekLoaded = useCallback(
+    async (weekNumber: number) => {
+      if (
+        !chosenPath ||
+        state.isSampleResult ||
+        weekNumber < 2 ||
+        weekNumber > 4
+      ) {
+        return;
+      }
+      const alreadyLoaded = state.roadmap.some(
+        (w) => w.weekNumber === weekNumber && !w.isStarter
+      );
+      if (alreadyLoaded || loadingWeeks.includes(weekNumber)) {
+        return;
+      }
+      if (failedWeeks[weekNumber]) {
+        // Explicit Retry button must be tapped for failed weeks
+        return;
+      }
+      const week1 = state.roadmap.find(
+        (w) => w.weekNumber === 1 && !w.isStarter
+      );
+      if (!week1) {
+        return;
+      }
+
+      const hash = computeAnswersHash(state.answers);
+      const flightKey = `${chosenPath.id}:${hash}:${weekNumber}`;
+      if (inFlightWeeksRef.current.has(flightKey)) {
+        return;
+      }
+
+      inFlightWeeksRef.current.add(flightKey);
+      const controller = createWeekRetryController(weekNumber);
+      setLoadingWeeks((prev) => Array.from(new Set([...prev, weekNumber])));
+
+      try {
+        const week = await fetchRoadmapWeek(
+          {
+            answers: state.answers,
+            chosenPath: chosenPath,
+            weekNumber,
+            weekOneContext: buildWeekOneContext(week1),
+          },
+          { signal: controller.signal }
+        );
+        setState((prev) =>
+          applyGeneratedWeekToState(prev, chosenPath.id, hash, week)
+        );
+      } catch (err) {
+        if (!isAbortError(err)) {
+          setFailedWeeks((prev) => ({
+            ...prev,
+            [weekNumber]: toFriendlyErrorMessage(err, WEEK_RETRY_FALLBACK),
+          }));
+        }
+      } finally {
+        inFlightWeeksRef.current.delete(flightKey);
+        releaseWeekRetryController(weekNumber, controller);
+        setLoadingWeeks((prev) => prev.filter((n) => n !== weekNumber));
+      }
+    },
+    [
+      chosenPath,
+      createWeekRetryController,
+      failedWeeks,
+      loadingWeeks,
+      releaseWeekRetryController,
+      setState,
+      state.answers,
+      state.isSampleResult,
+      state.roadmap,
+    ]
+  );
+
+  const handleSelectWeek = useCallback(
+    async (weekNumber: number) => {
+      setState((prev) => ({
+        ...prev,
+        activeWeekNumber: weekNumber,
+      }));
+      await ensureWeekLoaded(weekNumber);
+    },
+    [ensureWeekLoaded, setState]
+  );
+
   const { runGenerateRoadmapBatch, handleRetrySingleWeek } =
     useRoadmapWeekRetry({
       state,
       setState,
       chosenPath,
+      weekOneLoading,
+      loadingWeeks,
       createRoadmapController,
       releaseRoadmapController,
       createWeekRetryController,
@@ -293,7 +296,6 @@ export function useRoadmapActions({
       setStreamedWeekOneTheme,
       setLoadingWeeks,
       setFailedWeeks,
-      fetchRemainingWeeksParallel,
     });
 
   return {
@@ -304,6 +306,8 @@ export function useRoadmapActions({
     runGenerateRoadmap,
     runGenerateRoadmapBatch,
     handleRetrySingleWeek,
+    handleSelectWeek,
+    ensureWeekLoaded,
     resetRoadmapTransientState,
   };
 }

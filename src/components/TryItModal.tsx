@@ -134,7 +134,11 @@ function TryItModalForm({
       </form>
 
       {feedbackError && (
-        <ErrorRetry message={feedbackError} onRetry={onRetrySubmitAnswer} />
+        <ErrorRetry
+          message={feedbackError}
+          isRetrying={isFeedbackLoading}
+          onRetry={onRetrySubmitAnswer}
+        />
       )}
 
       {savedEntry && (
@@ -257,7 +261,11 @@ export function TryItModal({
 
         {taskError && !task && !savedEntry && (
           <div className="mt-5">
-            <ErrorRetry message={taskError} onRetry={onRetryLoadTask} />
+            <ErrorRetry
+              message={taskError}
+              isRetrying={isTaskLoading}
+              onRetry={onRetryLoadTask}
+            />
           </div>
         )}
 

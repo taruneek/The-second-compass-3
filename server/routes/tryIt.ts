@@ -4,7 +4,12 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import {
+  canonicalizePayload,
+  coalesceInFlight,
+  readCachedResponse,
+  type AsyncCache,
+} from '../cache.ts';
 import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
@@ -85,8 +90,11 @@ export function createTryItRouter(deps: TryItRouterDeps): Router {
         );
 
         const cacheKey = `try-it:${canonicalizePayload({ careerId, careerTitle })}`;
-        const cached = (await deps.cache.get(cacheKey)) as
-          TryItTaskPayload | undefined;
+        const cached = await readCachedResponse<TryItTaskPayload>(
+          deps.cache,
+          'try-it-task',
+          cacheKey
+        );
         if (cached) {
           res.json(
             includeDebug
@@ -96,56 +104,59 @@ export function createTryItRouter(deps: TryItRouterDeps): Router {
           return;
         }
 
-        const snapshot = formatFocusedSnapshot(answers);
-        const contents =
-          `Career: ${wrapStudentInput(careerTitle, 100)}\n` +
-          `Student context: ${snapshot}\n` +
-          'Create ONE 15-minute beginner Try-it task that the student can complete right inside a text box (no coding environment setup required). ' +
-          'Make it concrete and fun (e.g. write a short product pitch, spot bugs in a tiny flow, outline a mini screen layout, clean a messy list).';
+        const result = await coalesceInFlight(cacheKey, async () => {
+          const snapshot = formatFocusedSnapshot(answers);
+          const contents =
+            `Career: ${wrapStudentInput(careerTitle, 100)}\n` +
+            `Student context: ${snapshot}\n` +
+            'Create ONE 15-minute beginner Try-it task that the student can complete right inside a text box (no coding environment setup required). ' +
+            'Make it concrete and fun (e.g. write a short product pitch, spot bugs in a tiny flow, outline a mini screen layout, clean a messy list).';
 
-        const systemInstruction =
-          'You are Second Compass creating a friendly 15-minute Try-it mini-task for a complete beginner first-year student. ' +
-          'Use plain English, zero jargon, 3-4 short steps, and make sure the student can finish it by typing into one answer box. ' +
-          PROMPT_INJECTION_GUARD;
+          const systemInstruction =
+            'You are Second Compass creating a friendly 15-minute Try-it mini-task for a complete beginner first-year student. ' +
+            'Use plain English, zero jargon, 3-4 short steps, and make sure the student can finish it by typing into one answer box. ' +
+            PROMPT_INJECTION_GUARD;
 
-        const ai = deps.getClient();
-        const response = await generateWithResilientRetries(
-          (modelName) =>
-            ai.models.generateContent({
-              model: modelName,
-              contents,
-              config: {
-                thinkingConfig: FAST_THINKING_CONFIG,
-                systemInstruction,
-                responseMimeType: 'application/json',
-                responseSchema: TRY_IT_TASK_SCHEMA,
-              },
-            }),
-          deps.retryDelaysMs,
-          undefined,
-          {
-            feature: 'try-it-task',
-            clientIp: getClientIp(req),
-            dailyLimiter: deps.dailyLimiter,
-            onAttemptLog: (log) => debugLogs.push(log),
+          const ai = deps.getClient();
+          const response = await generateWithResilientRetries(
+            (modelName) =>
+              ai.models.generateContent({
+                model: modelName,
+                contents,
+                config: {
+                  thinkingConfig: FAST_THINKING_CONFIG,
+                  systemInstruction,
+                  responseMimeType: 'application/json',
+                  responseSchema: TRY_IT_TASK_SCHEMA,
+                },
+              }),
+            deps.retryDelaysMs,
+            undefined,
+            {
+              feature: 'try-it-task',
+              clientIp: getClientIp(req),
+              dailyLimiter: deps.dailyLimiter,
+              onAttemptLog: (log) => debugLogs.push(log),
+            }
+          );
+
+          const parsed = safeParseJson<Record<string, unknown> | null>(
+            response.text ?? '',
+            null
+          );
+          if (!parsed) {
+            throw new Error('Malformed Try-it task JSON returned.');
           }
-        );
 
-        const parsed = safeParseJson<Record<string, unknown> | null>(
-          response.text ?? '',
-          null
-        );
-        if (!parsed) {
-          throw new Error('Malformed Try-it task JSON returned.');
-        }
-
-        const task = normalizeTryItTask(parsed, careerId, careerTitle);
-        await deps.cache.set(cacheKey, task);
+          const task = normalizeTryItTask(parsed, careerId, careerTitle);
+          await deps.cache.set(cacheKey, task);
+          return { task, debugLogs };
+        });
 
         res.json(
           includeDebug
-            ? { task, cached: false, debugLogs }
-            : { task, cached: false }
+            ? { task: result.task, cached: false, debugLogs: result.debugLogs }
+            : { task: result.task, cached: false }
         );
       } catch (err) {
         if (err instanceof RequestValidationError) {

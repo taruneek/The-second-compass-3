@@ -8,6 +8,9 @@ export interface RawPathObj {
   whyItFitsYou?: string;
   skillsNeeded?: string[];
   honestChallenge?: string;
+  howToTestThis?: string;
+  isLowConfidence?: boolean;
+  confidenceNote?: string;
 }
 
 export function normalizePathObj(
@@ -17,6 +20,8 @@ export function normalizePathObj(
   if (!raw || !raw.title || !raw.whyItFitsYou) {
     return null;
   }
+  const howToTestThis = sanitizeText(raw.howToTestThis, 240);
+  const confidenceNote = sanitizeText(raw.confidenceNote, 240);
   return {
     id: sanitizeText(raw.id, 60) || `path-${index + 1}`,
     title: sanitizeText(raw.title, 100),
@@ -26,12 +31,19 @@ export function normalizePathObj(
     honestChallenge:
       sanitizeText(raw.honestChallenge, 360) ||
       'Requires consistent weekly practice outside class.',
+    ...(howToTestThis ? { howToTestThis } : {}),
+    ...(raw.isLowConfidence !== undefined
+      ? { isLowConfidence: Boolean(raw.isLowConfidence) }
+      : {}),
+    ...(confidenceNote ? { confidenceNote } : {}),
   };
 }
 
 export const FALLBACK_RESOURCE_URL = 'https://roadmap.sh';
+export const NON_TECH_FALLBACK_RESOURCE_URL = 'https://www.khanacademy.org';
 
 export const TRUSTED_RESOURCE_DOMAINS = [
+  // Tech, Coding, Data & Interactive Media
   'developer.mozilla.org',
   'web.dev',
   'roadmap.sh',
@@ -61,6 +73,53 @@ export const TRUSTED_RESOURCE_DOMAINS = [
   'khanacademy.org',
   'unity.com',
   'blender.org',
+  // General Open Learning & Indian MOOCs
+  'coursera.org',
+  'edx.org',
+  'swayam.gov.in',
+  'nptel.ac.in',
+  'ocw.mit.edu',
+  'open.edu',
+  'alison.com',
+  'ed.ted.com',
+  // Commerce, Finance, Marketing & Startups
+  'zerodha.com',
+  'investopedia.com',
+  'corporatefinanceinstitute.com',
+  'startupschool.org',
+  'hubspot.com',
+  'grow.google',
+  // Design, Fashion, Art & Visuals
+  'canva.com',
+  'behance.net',
+  'adobe.com',
+  'clo3d.com',
+  'lawsofux.com',
+  'm3.material.io',
+  'artsandculture.google.com',
+  // Writing, Journalism, Film & Music
+  'owl.purdue.edu',
+  'reedsy.com',
+  'poynter.org',
+  'learningmusic.ableton.com',
+  'learningsynths.ableton.com',
+  'studiobinder.com',
+  // Law, Policy & Civics
+  'indiankanoon.org',
+  'prsindia.org',
+  'constitutionofindia.net',
+  'livelaw.in',
+  'barandbench.com',
+  // Science, Health, Ecology, Food & Sports
+  'openwho.org',
+  'who.int',
+  'nih.gov',
+  'cdc.gov',
+  'ck12.org',
+  'education.nationalgeographic.org',
+  'nationalgeographic.org',
+  'elearning.fao.org',
+  'acsm.org',
 ] as const;
 
 export const TRUSTED_RESOURCE_LANDING_PAGES: Record<string, string> = {
@@ -90,9 +149,52 @@ export const TRUSTED_RESOURCE_LANDING_PAGES: Record<string, string> = {
   'css-tricks.com': 'https://css-tricks.com/guides/',
   'theodinproject.com': 'https://www.theodinproject.com',
   'scrimba.com': 'https://scrimba.com/allcourses',
-  'khanacademy.org': 'https://www.khanacademy.org/computing',
+  'khanacademy.org': 'https://www.khanacademy.org',
   'unity.com': 'https://learn.unity.com',
   'blender.org': 'https://www.blender.org/support/tutorials/',
+  'coursera.org': 'https://www.coursera.org',
+  'edx.org': 'https://www.edx.org',
+  'swayam.gov.in': 'https://swayam.gov.in',
+  'nptel.ac.in': 'https://nptel.ac.in',
+  'ocw.mit.edu': 'https://ocw.mit.edu',
+  'open.edu': 'https://www.open.edu/openlearn/',
+  'alison.com': 'https://alison.com',
+  'ed.ted.com': 'https://ed.ted.com',
+  'zerodha.com': 'https://zerodha.com/varsity/',
+  'investopedia.com': 'https://www.investopedia.com',
+  'corporatefinanceinstitute.com':
+    'https://corporatefinanceinstitute.com/resources/',
+  'startupschool.org': 'https://www.startupschool.org',
+  'hubspot.com': 'https://academy.hubspot.com',
+  'grow.google': 'https://grow.google/intl/en_in/',
+  'canva.com': 'https://www.canva.com/designschool/',
+  'behance.net': 'https://www.behance.net',
+  'adobe.com': 'https://www.adobe.com/learn/',
+  'clo3d.com': 'https://support.clo3d.com',
+  'lawsofux.com': 'https://lawsofux.com',
+  'm3.material.io': 'https://m3.material.io',
+  'artsandculture.google.com': 'https://artsandculture.google.com',
+  'owl.purdue.edu': 'https://owl.purdue.edu/owl/',
+  'reedsy.com': 'https://blog.reedsy.com/learning/',
+  'poynter.org': 'https://www.poynter.org',
+  'learningmusic.ableton.com': 'https://learningmusic.ableton.com',
+  'learningsynths.ableton.com': 'https://learningsynths.ableton.com',
+  'studiobinder.com': 'https://www.studiobinder.com/blog/',
+  'indiankanoon.org': 'https://indiankanoon.org',
+  'prsindia.org': 'https://prsindia.org',
+  'constitutionofindia.net': 'https://www.constitutionofindia.net',
+  'livelaw.in': 'https://www.livelaw.in',
+  'barandbench.com': 'https://www.barandbench.com',
+  'openwho.org': 'https://openwho.org',
+  'who.int': 'https://www.who.int',
+  'nih.gov': 'https://www.ncbi.nlm.nih.gov/books/',
+  'cdc.gov': 'https://www.cdc.gov',
+  'ck12.org': 'https://www.ck12.org',
+  'education.nationalgeographic.org':
+    'https://education.nationalgeographic.org',
+  'nationalgeographic.org': 'https://www.nationalgeographic.org',
+  'elearning.fao.org': 'https://elearning.fao.org',
+  'acsm.org': 'https://www.acsm.org',
 };
 
 function isSuspiciousOrHallucinatedPath(parsed: URL): boolean {
@@ -111,16 +213,19 @@ function isSuspiciousOrHallucinatedPath(parsed: URL): boolean {
   return false;
 }
 
-export function sanitizeTrustedResourceUrl(rawUrl: unknown): string {
+export function sanitizeTrustedResourceUrl(
+  rawUrl: unknown,
+  fallbackUrl: string = FALLBACK_RESOURCE_URL
+): string {
   const cleaned = sanitizeText(rawUrl, 240);
   if (!cleaned) {
-    return FALLBACK_RESOURCE_URL;
+    return fallbackUrl;
   }
 
   try {
     const parsed = new URL(cleaned);
     if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
-      return FALLBACK_RESOURCE_URL;
+      return fallbackUrl;
     }
 
     const hostname = parsed.hostname.toLowerCase().replace(/^www\./, '');
@@ -129,7 +234,7 @@ export function sanitizeTrustedResourceUrl(rawUrl: unknown): string {
     );
 
     if (!matchedDomain) {
-      return FALLBACK_RESOURCE_URL;
+      return fallbackUrl;
     }
 
     const landingUrl =
@@ -152,17 +257,23 @@ export function sanitizeTrustedResourceUrl(rawUrl: unknown): string {
 
     return parsed.toString();
   } catch {
-    return FALLBACK_RESOURCE_URL;
+    return fallbackUrl;
   }
 }
 
 export function normalizeWeekObj(
   raw: Record<string, unknown>,
-  weekNumber: number
+  weekNumber: number,
+  isTechnical = true
 ): RoadmapWeek {
   const skillsRaw = Array.isArray(raw.skills) ? raw.skills : [];
   const projectRaw = (raw.project ?? {}) as Record<string, unknown>;
   const tasksRaw = Array.isArray(raw.tasks) ? raw.tasks : [];
+  const fallbackUrl = isTechnical
+    ? FALLBACK_RESOURCE_URL
+    : NON_TECH_FALLBACK_RESOURCE_URL;
+  const showcaseTip = sanitizeText(projectRaw.showcaseTip, 220);
+  const rawGithubTip = sanitizeText(projectRaw.githubTip, 220);
 
   return {
     weekNumber: Number(raw.weekNumber) || weekNumber,
@@ -173,16 +284,18 @@ export function normalizeWeekObj(
         name: sanitizeText(item.name, 70) || 'Core Skill',
         summary: sanitizeText(item.summary, 140),
         resourceName: sanitizeText(item.resourceName, 70) || 'Free Guide',
-        resourceUrl: sanitizeTrustedResourceUrl(item.resourceUrl),
+        resourceUrl: sanitizeTrustedResourceUrl(item.resourceUrl, fallbackUrl),
       };
     }),
     project: {
       title:
         sanitizeText(projectRaw.title, 90) || `Week ${weekNumber} Mini-Project`,
       description: sanitizeText(projectRaw.description, 260),
-      githubTip:
-        sanitizeText(projectRaw.githubTip, 220) ||
-        'Push your code with a short README and one screenshot.',
+      githubTip: isTechnical
+        ? rawGithubTip ||
+          'Push your code with a short README and one screenshot.'
+        : '',
+      ...(showcaseTip ? { showcaseTip } : {}),
     },
     tasks: tasksRaw.slice(0, 5).map((t, idx) => {
       const item = (t ?? {}) as Record<string, unknown>;

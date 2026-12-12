@@ -59,7 +59,7 @@ export function useAgentActions({
   }, []);
 
   const handleAdaptNextWeek = useCallback(async () => {
-    if (!chosenPath) {
+    if (!chosenPath || adaptLoading) {
       return;
     }
     const currentWeek =
@@ -135,6 +135,7 @@ export function useAgentActions({
       }
     }
   }, [
+    adaptLoading,
     chosenPath,
     setState,
     state.activeWeekNumber,
@@ -147,7 +148,7 @@ export function useAgentActions({
   const handleSendChat = useCallback(
     async (text: string, isRetry = false) => {
       const cleanText = sanitizeText(text, 600);
-      if (!cleanText) {
+      if (!cleanText || (isRetry && chatLoading)) {
         return;
       }
 
@@ -233,6 +234,7 @@ export function useAgentActions({
       }
     },
     [
+      chatLoading,
       chosenPath,
       setState,
       state.activeExploredCareerId,

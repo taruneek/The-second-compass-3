@@ -4,7 +4,12 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import {
+  canonicalizePayload,
+  coalesceInFlight,
+  readCachedResponse,
+  type AsyncCache,
+} from '../cache.ts';
 import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import type { GeminiAttemptLog, GeminiClientFactory } from '../gemini.ts';
 import { getClientIp } from '../middleware/security.ts';
@@ -19,6 +24,7 @@ import {
   RequestValidationError,
   validateRoadmapWeekBody,
 } from '../validation.ts';
+import type { RoadmapWeek } from '../../src/types/career.ts';
 
 export interface RoadmapRouterDeps {
   getClient: GeminiClientFactory;
@@ -56,7 +62,11 @@ async function handleWeekStream(
     weekOneContext,
   })}`;
 
-  const cachedWeek = await deps.cache.get(cacheKey);
+  const cachedWeek = await readCachedResponse<RoadmapWeek>(
+    deps.cache,
+    `roadmap-week-${weekNumber}`,
+    cacheKey
+  );
   if (cachedWeek) {
     sse.sendEvent(
       'week',
@@ -69,24 +79,33 @@ async function handleWeekStream(
   }
 
   const debugLogs: GeminiAttemptLog[] = [];
+  let ranDirectly = false;
   try {
-    const finalWeek = await streamSingleWeek({
-      ai: deps.getClient(),
-      clientIp: getClientIp(req),
-      studentSnapshot: formatFocusedSnapshot(answers),
-      canonicalPath,
-      weekNumber,
-      weekOneContext,
-      dailyLimiter: deps.dailyLimiter,
-      retryDelaysMs: deps.retryDelaysMs,
-      sse,
-      debugLogs,
-      includeDebug,
+    const result = await coalesceInFlight(cacheKey, async () => {
+      ranDirectly = true;
+      const finalWeek = await streamSingleWeek({
+        ai: deps.getClient(),
+        clientIp: getClientIp(req),
+        studentSnapshot: formatFocusedSnapshot(answers),
+        canonicalPath,
+        weekNumber,
+        weekOneContext,
+        dailyLimiter: deps.dailyLimiter,
+        retryDelaysMs: deps.retryDelaysMs,
+        sse,
+        debugLogs,
+        includeDebug,
+      });
+      await deps.cache.set(cacheKey, finalWeek);
+      return { week: finalWeek, debugLogs };
     });
-    await deps.cache.set(cacheKey, finalWeek);
+
+    const resolvedDebug = ranDirectly ? debugLogs : result.debugLogs;
     sse.sendEvent(
       'week',
-      includeDebug ? { week: finalWeek, debugLogs } : { week: finalWeek }
+      includeDebug
+        ? { week: result.week, debugLogs: resolvedDebug }
+        : { week: result.week }
     );
     sse.end();
   } catch (err) {
@@ -110,7 +129,11 @@ async function handleSingleWeek(
       weekNumber,
       weekOneContext,
     })}`;
-    const cached = await deps.cache.get(cacheKey);
+    const cached = await readCachedResponse<RoadmapWeek>(
+      deps.cache,
+      `roadmap-week-${weekNumber}`,
+      cacheKey
+    );
     if (cached) {
       res.json(
         includeDebug
@@ -120,22 +143,26 @@ async function handleSingleWeek(
       return;
     }
 
-    const week = await generateSingleWeek({
-      ai: deps.getClient(),
-      clientIp: getClientIp(req),
-      studentSnapshot: formatFocusedSnapshot(answers),
-      canonicalPath,
-      weekNumber,
-      weekOneContext,
-      dailyLimiter: deps.dailyLimiter,
-      retryDelaysMs: deps.retryDelaysMs,
-      debugLogs,
+    const result = await coalesceInFlight(cacheKey, async () => {
+      const week = await generateSingleWeek({
+        ai: deps.getClient(),
+        clientIp: getClientIp(req),
+        studentSnapshot: formatFocusedSnapshot(answers),
+        canonicalPath,
+        weekNumber,
+        weekOneContext,
+        dailyLimiter: deps.dailyLimiter,
+        retryDelaysMs: deps.retryDelaysMs,
+        debugLogs,
+      });
+      await deps.cache.set(cacheKey, week);
+      return { week, debugLogs };
     });
-    await deps.cache.set(cacheKey, week);
+
     res.json(
       includeDebug
-        ? { week, cached: false, debugLogs }
-        : { week, cached: false }
+        ? { week: result.week, cached: false, debugLogs: result.debugLogs }
+        : { week: result.week, cached: false }
     );
   } catch (err) {
     if (err instanceof RequestValidationError) {
@@ -166,7 +193,11 @@ async function handleBatchWeeks(
       answers,
       path: canonicalPath,
     })}`;
-    const cachedBatch = await deps.cache.get(batchCacheKey);
+    const cachedBatch = await readCachedResponse<RoadmapWeek[]>(
+      deps.cache,
+      'roadmap-batch',
+      batchCacheKey
+    );
     if (Array.isArray(cachedBatch) && cachedBatch.length > 0) {
       res.json(
         includeDebug
@@ -176,44 +207,50 @@ async function handleBatchWeeks(
       return;
     }
 
-    const ai = deps.getClient();
-    const clientIp = getClientIp(req);
-    const studentSnapshot = formatFocusedSnapshot(answers);
-    const week1 = await generateSingleWeek({
-      ai,
-      clientIp,
-      studentSnapshot,
-      canonicalPath,
-      weekNumber: 1,
-      weekOneContext: '',
-      dailyLimiter: deps.dailyLimiter,
-      retryDelaysMs: deps.retryDelaysMs,
-      debugLogs,
+    const result = await coalesceInFlight(batchCacheKey, async () => {
+      const ai = deps.getClient();
+      const clientIp = getClientIp(req);
+      const studentSnapshot = formatFocusedSnapshot(answers);
+      const week1 = await generateSingleWeek({
+        ai,
+        clientIp,
+        studentSnapshot,
+        canonicalPath,
+        weekNumber: 1,
+        weekOneContext: '',
+        dailyLimiter: deps.dailyLimiter,
+        retryDelaysMs: deps.retryDelaysMs,
+        debugLogs,
+      });
+
+      const weekOneContext = `${week1.theme} (${week1.project.title})`;
+      const rest = await Promise.all(
+        [2, 3, 4].map((weekNumber) =>
+          generateSingleWeek({
+            ai,
+            clientIp,
+            studentSnapshot,
+            canonicalPath,
+            weekNumber,
+            weekOneContext,
+            dailyLimiter: deps.dailyLimiter,
+            retryDelaysMs: deps.retryDelaysMs,
+            debugLogs,
+          })
+        )
+      );
+
+      const weeks = [week1, ...rest].sort(
+        (a, b) => a.weekNumber - b.weekNumber
+      );
+      await deps.cache.set(batchCacheKey, weeks);
+      return { weeks, debugLogs };
     });
 
-    const weekOneContext = `${week1.theme} (${week1.project.title})`;
-    const rest = await Promise.all(
-      [2, 3, 4].map((weekNumber) =>
-        generateSingleWeek({
-          ai,
-          clientIp,
-          studentSnapshot,
-          canonicalPath,
-          weekNumber,
-          weekOneContext,
-          dailyLimiter: deps.dailyLimiter,
-          retryDelaysMs: deps.retryDelaysMs,
-          debugLogs,
-        })
-      )
-    );
-
-    const weeks = [week1, ...rest].sort((a, b) => a.weekNumber - b.weekNumber);
-    await deps.cache.set(batchCacheKey, weeks);
     res.json(
       includeDebug
-        ? { weeks, cached: false, debugLogs }
-        : { weeks, cached: false }
+        ? { weeks: result.weeks, cached: false, debugLogs: result.debugLogs }
+        : { weeks: result.weeks, cached: false }
     );
   } catch (err) {
     if (err instanceof RequestValidationError) {

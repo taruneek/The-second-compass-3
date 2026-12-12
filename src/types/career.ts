@@ -15,14 +15,25 @@ export interface QuestionResponse {
 
 export type DiscoverAnswers = Record<QuestionKey, QuestionResponse>;
 
+export interface DiscoverOptionChoice {
+  label: string;
+  emoji?: string;
+  exclusive?: boolean;
+}
+
 export interface DiscoverQuestion {
   key: QuestionKey;
   stepNumber: number;
   prompt: string;
   helperText: string;
   multiSelect: boolean;
+  maxSelections?: number;
+  layout?: 'grid' | 'chips';
   options: string[];
+  optionChips?: DiscoverOptionChoice[];
+  noteLabel?: string;
   notePlaceholder: string;
+  noteHint?: string;
 }
 
 export interface CareerPathSuggestion {
@@ -32,6 +43,9 @@ export interface CareerPathSuggestion {
   whyItFitsYou: string;
   skillsNeeded: string[];
   honestChallenge: string;
+  howToTestThis?: string;
+  isLowConfidence?: boolean;
+  confidenceNote?: string;
 }
 
 export type CareerDifficulty = 'Easy' | 'Medium' | 'Hard';
@@ -100,6 +114,7 @@ export interface RoadmapProject {
   title: string;
   description: string;
   githubTip: string;
+  showcaseTip?: string;
 }
 
 export interface WeeklyTask {

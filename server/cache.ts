@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
 import type { ClientRateLimitInfo, Options, Store } from 'express-rate-limit';
@@ -5,11 +6,11 @@ import type { ClientRateLimitInfo, Options, Store } from 'express-rate-limit';
 /**
  * Bounded TTL + LRU cache and optional Redis-backed async cache & rate-limit
  * store for server-side Gemini responses. Falls back cleanly to in-memory
- * storage when REDIS_URL is unset or transiently unreachable.
+ * storage when REDIS_URL + UPSTASH_REDIS_REST_TOKEN are unset or unreachable.
  */
 
 export const DEFAULT_CACHE_MAX_ENTRIES = 200;
-export const DEFAULT_CACHE_TTL_MS = 15 * 60 * 1000;
+export const DEFAULT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const REDIS_COMMAND_TIMEOUT_MS = 1200;
 
 interface CacheEntry<T> {
@@ -46,6 +47,39 @@ export function canonicalizePayload(value: unknown): string {
     (key) => `${JSON.stringify(key)}:${canonicalizePayload(obj[key])}`
   );
   return `{${parts.join(',')}}`;
+}
+
+export function hashCacheKey(rawKey: string): string {
+  return crypto.createHash('sha256').update(rawKey).digest('hex');
+}
+
+export function shortKeyDigest(rawKey: string): string {
+  return hashCacheKey(rawKey).slice(0, 12);
+}
+
+const serverInflightRequests = new Map<string, Promise<unknown>>();
+
+/**
+ * Coalesces identical concurrent uncached server requests onto a single Gemini
+ * call so waiting callers receive the same response without duplicate API load.
+ */
+export function coalesceInFlight<T>(
+  key: string,
+  factory: () => Promise<T>
+): Promise<T> {
+  const existing = serverInflightRequests.get(key) as Promise<T> | undefined;
+  if (existing) {
+    console.info(`[Cache COALESCE] key=${shortKeyDigest(key)}`);
+    return existing;
+  }
+
+  const promise = factory().finally(() => {
+    if (serverInflightRequests.get(key) === promise) {
+      serverInflightRequests.delete(key);
+    }
+  });
+  serverInflightRequests.set(key, promise);
+  return promise;
 }
 
 export class TtlLruCache<T = unknown> implements AsyncCache<T> {
@@ -421,6 +455,15 @@ export function createRedisExecutor(
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      const hasTokenInUrl = Boolean(parsed.password || parsed.username);
+      const hasEnvToken = Boolean(
+        (process.env.UPSTASH_REDIS_REST_TOKEN || '').trim()
+      );
+      const isLocalTestHost =
+        parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+      if (!hasTokenInUrl && !hasEnvToken && !isLocalTestHost) {
+        return null;
+      }
       return new UpstashRestRedisClient(parsed);
     }
     if (parsed.protocol === 'redis:' || parsed.protocol === 'rediss:') {
@@ -456,7 +499,7 @@ export class RedisAsyncCache<T = unknown> implements AsyncCache<T> {
   }
 
   private fullKey(key: string): string {
-    return `${this.keyPrefix}${key}`;
+    return `${this.keyPrefix}${hashCacheKey(key)}`;
   }
 
   async get(key: string): Promise<T | undefined> {
@@ -513,13 +556,42 @@ export class RedisAsyncCache<T = unknown> implements AsyncCache<T> {
   }
 }
 
+export function getConfiguredRedisUrl(explicitUrl?: string): string {
+  return (
+    explicitUrl ??
+    process.env.REDIS_URL ??
+    process.env.UPSTASH_REDIS_REST_URL ??
+    ''
+  ).trim();
+}
+
+export async function readCachedResponse<T>(
+  cache: AsyncCache<unknown>,
+  feature: string,
+  cacheKey: string
+): Promise<T | undefined> {
+  const value = (await cache.get(cacheKey)) as T | undefined;
+  const backend = cache instanceof RedisAsyncCache ? 'redis' : 'memory';
+  const digest = shortKeyDigest(cacheKey);
+  if (value !== undefined) {
+    console.info(
+      `[Cache HIT] feature=${feature} key=${digest} backend=${backend}`
+    );
+  } else {
+    console.info(
+      `[Cache MISS] feature=${feature} key=${digest} backend=${backend}`
+    );
+  }
+  return value;
+}
+
 export function createResponseCache(options?: {
   redisUrl?: string;
   maxEntries?: number;
   ttlMs?: number;
   keyPrefix?: string;
 }): AsyncCache<unknown> {
-  const redisUrl = (options?.redisUrl ?? process.env.REDIS_URL ?? '').trim();
+  const redisUrl = getConfiguredRedisUrl(options?.redisUrl);
   const executor = redisUrl ? createRedisExecutor(redisUrl) : null;
   if (executor) {
     return new RedisAsyncCache<unknown>({
@@ -657,7 +729,7 @@ export function createRateLimitStore(
   prefix: string,
   redisUrl?: string
 ): Store | undefined {
-  const effectiveUrl = (redisUrl ?? process.env.REDIS_URL ?? '').trim();
+  const effectiveUrl = getConfiguredRedisUrl(redisUrl);
   const executor = effectiveUrl ? createRedisExecutor(effectiveUrl) : null;
   if (!executor) {
     return undefined;

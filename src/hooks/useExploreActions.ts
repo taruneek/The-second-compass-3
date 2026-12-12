@@ -54,6 +54,9 @@ export function useExploreActions({
         activeExploredCareerId: careerId,
       }));
 
+      if (forceRefresh && exploreLoading) {
+        return;
+      }
       if (!forceRefresh && exploredCareersById[careerId]) {
         controllerRef.current?.abort();
         controllerRef.current = null;
@@ -96,7 +99,7 @@ export function useExploreActions({
         }
       }
     },
-    [answers, exploredCareersById, setState]
+    [answers, exploreLoading, exploredCareersById, setState]
   );
 
   const handleClearExploreCareer = useCallback(() => {

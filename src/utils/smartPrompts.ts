@@ -13,12 +13,12 @@ export function getSuggestedQuestionsForScreen(params: {
       return [
         `Is ${career} hard to get into as a fresher?`,
         `What is the hardest part of ${career} nobody talks about?`,
-        `Would a beginner without coding skills like ${career}?`,
+        `What does a beginner starter project in ${career} look like?`,
       ];
     }
     return [
       'Which career here is easiest to start in first year?',
-      'Do I need strong math or DSA for these careers?',
+      'Do I need special prior skills for these careers?',
       'How do I pick just one career to test first?',
     ];
   }
@@ -34,8 +34,8 @@ export function getSuggestedQuestionsForScreen(params: {
   if (stage === 'suggest' || stage === 'discover' || stage === 'welcome') {
     return [
       'How do I choose when everything sounds confusing?',
-      'I have zero coding experience—where do I begin?',
-      'Does my engineering branch lock me into one path?',
+      'I am starting from scratch—where do I begin?',
+      'Does my current stream or branch lock me into one path?',
     ];
   }
 

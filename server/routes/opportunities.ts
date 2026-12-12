@@ -4,7 +4,12 @@ import {
   type RequestHandler,
   type Response,
 } from 'express';
-import { canonicalizePayload, type AsyncCache } from '../cache.ts';
+import {
+  canonicalizePayload,
+  coalesceInFlight,
+  readCachedResponse,
+  type AsyncCache,
+} from '../cache.ts';
 import type { DailyGeminiCallLimiter } from '../dailyQuota.ts';
 import {
   FAST_THINKING_CONFIG,
@@ -343,7 +348,11 @@ export function createOpportunitiesRouter(
         })}`;
 
         if (!parsed.forceRefresh) {
-          const cached = await deps.cache.get(cacheKey);
+          const cached = await readCachedResponse<OpportunityRadarResult>(
+            deps.cache,
+            'opportunities',
+            cacheKey
+          );
           if (cached) {
             res.json({
               result: cached,
@@ -397,58 +406,89 @@ export function createOpportunitiesRouter(
           '  ]\n' +
           '}';
 
-        const client = deps.getClient();
-        const response = (await generateWithResilientRetries(
-          async (modelName) =>
-            client.models.generateContent({
-              model: modelName,
-              contents: promptText,
-              config: {
-                thinkingConfig: FAST_THINKING_CONFIG,
-                tools: [{ googleSearch: {} }],
-                systemInstruction:
-                  'You are Second Compass, a practical, honest career companion for first-year engineering students. ' +
-                  'Use Google Search grounding to verify real, current hackathons, beginner internships, open-source programs, and student competitions. ' +
-                  'Never invent fake deadlines or fake URLs—if a specific cohort has not opened yet, state its real status or typical cycle honestly. ' +
-                  `Be candid about first-year internship competition. ${PROMPT_INJECTION_GUARD} ` +
-                  'Output ONLY valid JSON matching the requested keys.',
-              },
-            }),
-          deps.retryDelaysMs,
-          undefined,
-          {
-            feature: 'opportunities',
-            clientIp: getClientIp(req),
-            dailyLimiter: deps.dailyLimiter,
-            onAttemptLog: (log) => attemptLogs.push(log),
-          }
-        )) as GroundedResponseLike;
+        const inflightKey = parsed.forceRefresh
+          ? `${cacheKey}:refresh`
+          : cacheKey;
+        const coalesced = await coalesceInFlight(inflightKey, async () => {
+          const client = deps.getClient();
+          const response = (await generateWithResilientRetries(
+            async (modelName) =>
+              client.models.generateContent({
+                model: modelName,
+                contents: promptText,
+                config: {
+                  thinkingConfig: FAST_THINKING_CONFIG,
+                  tools: [{ googleSearch: {} }],
+                  systemInstruction:
+                    'You are Second Compass, a practical, honest career companion for first-year engineering students. ' +
+                    'Use Google Search grounding to verify real, current hackathons, beginner internships, open-source programs, and student competitions. ' +
+                    'Never invent fake deadlines or fake URLs—if a specific cohort has not opened yet, state its real status or typical cycle honestly. ' +
+                    `Be candid about first-year internship competition. ${PROMPT_INJECTION_GUARD} ` +
+                    'Output ONLY valid JSON matching the requested keys.',
+                },
+              }),
+            deps.retryDelaysMs,
+            undefined,
+            {
+              feature: 'opportunities',
+              clientIp: getClientIp(req),
+              dailyLimiter: deps.dailyLimiter,
+              onAttemptLog: (log) => attemptLogs.push(log),
+            }
+          )) as GroundedResponseLike;
 
-        const verifiedSources = extractVerifiedSources(response);
-        const parsedJson = parseJsonObjectFromGroundedText(response.text || '');
-        const normalized = normalizeOpportunitiesResult(parsedJson, {
-          careerTitle: parsed.careerTitle,
-          category: parsed.category,
-          verifiedSources,
+          const verifiedSources = extractVerifiedSources(response);
+          if (verifiedSources.length === 0) {
+            throw Object.assign(
+              new Error(
+                'Live web search returned no verified source links for current hackathons or internships. Verified event data requires an official listings feed.'
+              ),
+              { status: 502 }
+            );
+          }
+
+          const parsedJson = parseJsonObjectFromGroundedText(
+            response.text || ''
+          );
+          const normalized = normalizeOpportunitiesResult(parsedJson, {
+            careerTitle: parsed.careerTitle,
+            category: parsed.category,
+            verifiedSources,
+          });
+
+          if (normalized.opportunities.length === 0) {
+            throw Object.assign(
+              new Error(
+                'Could not extract opportunity listings from the search response. Please try again.'
+              ),
+              { status: 502 }
+            );
+          }
+
+          await deps.cache.set(cacheKey, normalized);
+          return { normalized, attemptLogs };
         });
 
-        if (normalized.opportunities.length === 0) {
-          throw Object.assign(
-            new Error(
-              'Could not extract opportunity listings from the search response. Please try again.'
-            ),
-            { status: 502 }
-          );
-        }
-
-        await deps.cache.set(cacheKey, normalized);
         res.json({
-          result: normalized,
-          ...(includeDebug ? { debugLogs: attemptLogs } : {}),
+          result: coalesced.normalized,
+          ...(includeDebug ? { debugLogs: coalesced.attemptLogs } : {}),
         });
       } catch (err: unknown) {
         if (err instanceof RequestValidationError) {
           res.status(err.status).json({ error: err.message });
+          return;
+        }
+        if (
+          err instanceof Error &&
+          (err as { status?: unknown }).status === 502
+        ) {
+          res
+            .status(502)
+            .json(
+              includeDebug
+                ? { error: err.message, debugLogs: attemptLogs }
+                : { error: err.message }
+            );
           return;
         }
         sendRouteError(res, err, attemptLogs, includeDebug);

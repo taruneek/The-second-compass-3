@@ -9,6 +9,7 @@ import type {
   RoadmapWeek,
   StudentState,
 } from '../types/career';
+import { isTechnicalCareerPath } from '../utils/pathDomain';
 import {
   buildWeeklyScheduleIcs,
   getOverallRoadmapStats,
@@ -270,6 +271,7 @@ export function CareerAgentDashboard({
         <AgentWeekChecklist
           roadmap={roadmap}
           activeWeek={activeWeek}
+          isTechnicalPath={isTechnicalCareerPath(chosenPath)}
           loadingWeeks={loadingWeeks}
           honestMode={honestMode}
           isAdapting={isAdapting}

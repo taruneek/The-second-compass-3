@@ -14,6 +14,7 @@ import {
 } from '../prompts.ts';
 import { type CanonicalPathKey } from '../utils/routeHelpers.ts';
 import type { SseChannel } from '../utils/sse.ts';
+import { isTechnicalCareerPath } from '../../src/utils/pathDomain.ts';
 import { safeParseJson, sanitizeText } from '../../src/utils/sanitize.ts';
 import { validateRoadmapWeekBody } from '../validation.ts';
 
@@ -82,7 +83,8 @@ export async function generateSingleWeek(params: {
   if (!parsed || !parsed.theme) {
     throw new Error(`Malformed Week ${params.weekNumber} JSON.`);
   }
-  return normalizeWeekObj(parsed, params.weekNumber);
+  const isTechnical = isTechnicalCareerPath(params.canonicalPath);
+  return normalizeWeekObj(parsed, params.weekNumber, isTechnical);
 }
 
 export async function streamSingleWeek(params: {
@@ -154,7 +156,8 @@ export async function streamSingleWeek(params: {
       if (!parsed || !parsed.theme) {
         throw new Error(`Malformed Week ${params.weekNumber} stream JSON.`);
       }
-      finalWeek = normalizeWeekObj(parsed, params.weekNumber);
+      const isTechnical = isTechnicalCareerPath(params.canonicalPath);
+      finalWeek = normalizeWeekObj(parsed, params.weekNumber, isTechnical);
     },
     params.retryDelaysMs,
     undefined,

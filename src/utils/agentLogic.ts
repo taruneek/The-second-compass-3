@@ -6,6 +6,7 @@ import type {
   RoadmapWeek,
   WeeklyTask,
 } from '../types/career';
+import { isTechnicalCareerPath } from './pathDomain';
 
 /**
  * Pure helper functions for task completion metrics, checklist toggling,
@@ -89,12 +90,16 @@ export function applyAdaptedWeek(
 export function deriveStudentStrengths(answers: DiscoverAnswers): string[] {
   const raw = [
     ...answers.creativeInterests.selected.filter(
-      (s) => !s.startsWith('Not sure')
+      (s) =>
+        !s.startsWith('Not sure') &&
+        !s.startsWith("Something else (I'll type") &&
+        !s.startsWith('Still figuring')
     ),
     ...answers.techSkills.selected.filter(
-      (s) => !s.startsWith('Starting completely')
+      (s) =>
+        !s.startsWith('Starting completely') && !s.startsWith('Still figuring')
     ),
-    ...answers.freeTime.selected,
+    ...answers.freeTime.selected.filter((s) => !s.startsWith('Still figuring')),
   ];
   const unique = Array.from(new Set(raw));
   if (unique.length === 0) {
@@ -110,7 +115,7 @@ export function buildCompassSummaryText(params: {
   isDemo: boolean;
 }): string {
   const { answers, displayPath, activeWeek, isDemo } = params;
-  const branchLabel = answers.branch.selected[0] ?? 'First-Year Engineering';
+  const branchLabel = answers.branch.selected[0] ?? 'First-Year Student';
   const strengths = deriveStudentStrengths(answers);
   const doneCount = activeWeek
     ? activeWeek.tasks.filter((t) => t.done).length
@@ -187,7 +192,11 @@ export function buildStudyLogMarkdown(params: {
       lines.push(
         `- **Mini-project:** ${week.project.title} — ${week.project.description}`
       );
-      lines.push(`- **GitHub tip:** ${week.project.githubTip}`);
+      if (isTechnicalCareerPath(chosenPath) && week.project.githubTip) {
+        lines.push(`- **GitHub tip:** ${week.project.githubTip}`);
+      } else if (week.project.showcaseTip) {
+        lines.push(`- **Showcase tip:** ${week.project.showcaseTip}`);
+      }
       lines.push('- **Skills:**');
       for (const s of week.skills) {
         lines.push(
